@@ -1,0 +1,259 @@
+@import "tailwindcss";
+
+@theme {
+  --color-arcade-bg: #07071a;
+  --color-arcade-panel: #11112b;
+  --color-arcade-panel2: #1a1a42;
+  --color-arcade-line: #2e2e6e;
+  --color-arcade-ink: #ecebff;
+  --color-arcade-dim: #a29fd6;
+  --color-neon-cyan: #2de2e6;
+  --color-neon-pink: #ff3d81;
+  --color-neon-lime: #9cff57;
+  --color-neon-yellow: #ffd23f;
+  --color-neon-orange: #ff8c42;
+  --color-neon-red: #ff4757;
+  --color-neon-purple: #a970ff;
+
+  --font-pixel: "Press Start 2P", "Noto Sans Devanagari", "Noto Sans Telugu", ui-monospace, monospace;
+  --font-mono: "Space Mono", "Noto Sans Devanagari", "Noto Sans Telugu", ui-monospace, monospace;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+html,
+body {
+  background-color: var(--color-arcade-bg);
+  color: var(--color-arcade-ink);
+  font-family: var(--font-mono);
+  -webkit-font-smoothing: antialiased;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background-image:
+    linear-gradient(rgba(46, 46, 110, 0.18) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(46, 46, 110, 0.18) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+/* CRT scanlines */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0.16) 0 1px, transparent 1px 3px);
+  z-index: 60;
+}
+
+/* Devanagari / Telugu read better slightly larger than the pixel font. */
+html[lang="hi-IN"] .font-pixel,
+html[lang="te-IN"] .font-pixel {
+  line-height: 1.6;
+}
+
+/* ---------- Pixel boxes (notched corners) ---------- */
+.pixel-box {
+  --edge: var(--color-arcade-line);
+  position: relative;
+  background: var(--color-arcade-panel);
+  margin: 4px;
+  box-shadow:
+    0 -4px 0 0 var(--edge),
+    0 4px 0 0 var(--edge),
+    -4px 0 0 0 var(--edge),
+    4px 0 0 0 var(--edge),
+    0 10px 0 0 rgba(0, 0, 0, 0.55);
+}
+.pixel-box[data-edge="cyan"] { --edge: var(--color-neon-cyan); }
+.pixel-box[data-edge="pink"] { --edge: var(--color-neon-pink); }
+.pixel-box[data-edge="lime"] { --edge: var(--color-neon-lime); }
+.pixel-box[data-edge="yellow"] { --edge: var(--color-neon-yellow); }
+.pixel-box[data-edge="purple"] { --edge: var(--color-neon-purple); }
+
+.pixel-btn {
+  --edge: #000;
+  --bg: var(--color-arcade-panel2);
+  position: relative;
+  background: var(--bg);
+  color: var(--color-arcade-ink);
+  margin: 3px;
+  padding: 0.45rem 0.7rem;
+  font-family: var(--font-pixel);
+  font-size: 0.62rem;
+  line-height: 1.35;
+  cursor: pointer;
+  box-shadow:
+    0 -3px 0 0 var(--edge),
+    0 3px 0 0 var(--edge),
+    -3px 0 0 0 var(--edge),
+    3px 0 0 0 var(--edge),
+    inset -3px -3px 0 0 rgba(0, 0, 0, 0.35),
+    inset 3px 3px 0 0 rgba(255, 255, 255, 0.12);
+  transition: transform 60ms steps(2), filter 120ms;
+  user-select: none;
+}
+.pixel-btn:hover:not(:disabled) { filter: brightness(1.18); }
+.pixel-btn:active:not(:disabled) { transform: translateY(2px); }
+.pixel-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.pixel-btn:focus-visible { outline: 2px dashed var(--color-neon-yellow); outline-offset: 4px; }
+.pixel-btn[data-tone="cyan"] { --bg: #0d5e69; --edge: var(--color-neon-cyan); }
+.pixel-btn[data-tone="pink"] { --bg: #6b1438; --edge: var(--color-neon-pink); }
+.pixel-btn[data-tone="lime"] { --bg: #2c5a12; --edge: var(--color-neon-lime); }
+.pixel-btn[data-tone="yellow"] { --bg: #6b5408; --edge: var(--color-neon-yellow); }
+.pixel-btn[data-tone="purple"] { --bg: #3f2378; --edge: var(--color-neon-purple); }
+.pixel-btn[data-tone="red"] { --bg: #6d1a22; --edge: var(--color-neon-red); }
+.pixel-btn[aria-pressed="true"] {
+  --bg: var(--color-neon-cyan);
+  color: #04131a;
+}
+.pixel-btn[aria-pressed="true"][data-tone="pink"] { --bg: var(--color-neon-pink); color: #1a0410; }
+.pixel-btn[aria-pressed="true"][data-tone="lime"] { --bg: var(--color-neon-lime); color: #0b1a04; }
+.pixel-btn[aria-pressed="true"][data-tone="yellow"] { --bg: var(--color-neon-yellow); color: #1a1404; }
+.pixel-btn[aria-pressed="true"][data-tone="purple"] { --bg: var(--color-neon-purple); color: #120424; }
+.pixel-btn[aria-pressed="true"][data-tone="red"] { --bg: var(--color-neon-red); color: #1a0406; }
+
+.pixel-input {
+  background: #05051a;
+  color: var(--color-arcade-ink);
+  border: 0;
+  margin: 3px;
+  padding: 0.6rem 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+  box-shadow:
+    0 -3px 0 0 var(--color-arcade-line),
+    0 3px 0 0 var(--color-arcade-line),
+    -3px 0 0 0 var(--color-arcade-line),
+    3px 0 0 0 var(--color-arcade-line);
+}
+.pixel-input:focus { outline: none; box-shadow: 0 -3px 0 0 var(--color-neon-cyan), 0 3px 0 0 var(--color-neon-cyan), -3px 0 0 0 var(--color-neon-cyan), 3px 0 0 0 var(--color-neon-cyan); }
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.45rem;
+  font-family: var(--font-pixel);
+  font-size: 0.55rem;
+  line-height: 1.5;
+  background: #000;
+  border: 2px solid currentColor;
+}
+
+/* ---------- HP / gauges ---------- */
+.gauge {
+  position: relative;
+  height: 18px;
+  background: #05051a;
+  box-shadow: 0 -3px 0 0 #000, 0 3px 0 0 #000, -3px 0 0 0 #000, 3px 0 0 0 #000;
+  overflow: hidden;
+}
+.gauge > .fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  transition: width 500ms steps(12);
+}
+.gauge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 10px, rgba(0, 0, 0, 0.45) 10px 12px);
+  pointer-events: none;
+}
+.gauge.thin { height: 10px; }
+
+/* ---------- Animations ---------- */
+@keyframes boss-idle {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes hit-shake {
+  0% { transform: translate(0, 0); filter: brightness(2.2) saturate(0.2); }
+  20% { transform: translate(-6px, 2px); }
+  40% { transform: translate(6px, -2px); filter: brightness(1.6); }
+  60% { transform: translate(-4px, 1px); }
+  80% { transform: translate(3px, 0); }
+  100% { transform: translate(0, 0); filter: none; }
+}
+@keyframes screen-shake {
+  0%, 100% { transform: translate(0, 0); }
+  15% { transform: translate(-8px, 3px); }
+  30% { transform: translate(7px, -4px); }
+  45% { transform: translate(-6px, 4px); }
+  60% { transform: translate(5px, -2px); }
+  75% { transform: translate(-3px, 2px); }
+}
+@keyframes float-up {
+  0% { transform: translate(-50%, 0) scale(0.7); opacity: 0; }
+  12% { transform: translate(-50%, -8px) scale(1.25); opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: translate(-50%, -70px) scale(1); opacity: 0; }
+}
+@keyframes blink {
+  50% { opacity: 0; }
+}
+@keyframes glow-pulse {
+  0%, 100% { filter: drop-shadow(0 0 0 transparent); }
+  50% { filter: drop-shadow(0 0 6px var(--color-neon-cyan)); }
+}
+@keyframes crit-banner {
+  0% { transform: scale(0.4) rotate(-6deg); opacity: 0; }
+  20% { transform: scale(1.15) rotate(2deg); opacity: 1; }
+  80% { transform: scale(1) rotate(0deg); opacity: 1; }
+  100% { transform: scale(1.05); opacity: 0; }
+}
+
+.boss-idle { animation: boss-idle 1.6s steps(4) infinite; }
+.hit-shake { animation: hit-shake 0.42s steps(6) 1; }
+.screen-shake { animation: screen-shake 0.5s steps(8) 1; }
+.dmg-pop {
+  position: absolute;
+  left: 50%;
+  transform: translate(-50%, 0);
+  white-space: nowrap;
+  font-family: var(--font-pixel);
+  pointer-events: none;
+  text-shadow: 2px 0 #000, -2px 0 #000, 0 2px #000, 0 -2px #000, 3px 3px 0 #000;
+  animation: float-up 1.25s ease-out forwards;
+}
+.crit-banner { animation: crit-banner 1.4s ease-out forwards; }
+.blink { animation: blink 1s steps(1) infinite; }
+.glow-pulse { animation: glow-pulse 1.4s steps(4) infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  .boss-idle,
+  .hit-shake,
+  .screen-shake,
+  .glow-pulse,
+  .blink {
+    animation: none !important;
+  }
+  .dmg-pop,
+  .crit-banner {
+    animation-duration: 1.2s !important;
+    animation-name: fade-only !important;
+  }
+}
+@keyframes fade-only {
+  0%, 80% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+/* Thin scrollbars that match the arcade palette */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-arcade-line) transparent;
+}
+
+.sr-only-focusable:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+}
