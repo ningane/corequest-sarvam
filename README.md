@@ -2,6 +2,8 @@
 
 **Track:** Resolution 02 — Hit the Gym (Sarvam AI Year-End Hackathon)
 
+**▶ Live demo: https://corequest-sarvam.vercel.app** (no login; opens straight into a mid-week boss fight)
+
 CoreQuest is a single-screen retro pixel-art gym RPG with a multilingual AI coach (English, Hindi, Telugu). Your real workouts deal damage to a weekly pixel Boss, meals refill your stamina, and one zero-dropdown command bar (text, plus optional voice and camera) runs the whole app. It adapts live to mixed goals, crowded gyms, sore joints and tired days, and it is powered end to end by Sarvam AI within a **≤1,000-token budget per turn**.
 
 There is no login wall. The first load drops you into a pre-seeded mid-week battle: the Boss is at 68% HP, Momentum is at 76%, and Ghost Rival records are already set.
@@ -125,7 +127,7 @@ cd ..\backend
 ```
 - **Frontend:** 50 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend.
 - **Backend:** 24 tests, all Sarvam calls faked, so no key or network is needed.
-- **Live:** `backend/smoke_test.py` passes 12/12 against the real Sarvam API.
+- **Live:** `backend/smoke_test.py` passes 12/12 against the real Sarvam API, both locally and against the Vercel deployment.
 
 ---
 
