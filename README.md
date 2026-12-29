@@ -64,8 +64,8 @@ All six share a single `SARVAM_API_KEY`. It is only ever read from `backend/.env
 
 ### 1. Get the code
 ```bat
-git clone https://github.com/<your-username>/corequest.git
-cd corequest
+git clone https://github.com/<your-username>/corequest-sarvam.git
+cd corequest-sarvam
 ```
 
 ### 2. Backend (FastAPI on http://127.0.0.1:8000)
@@ -83,7 +83,7 @@ In Notepad, replace `your_sarvam_api_key_here` with your key so the line reads `
 
 ### 3. Frontend (Vite on http://localhost:5173), in a second cmd window
 ```bat
-cd corequest\frontend
+cd corequest-sarvam\frontend
 npm install
 npm run dev
 ```
@@ -91,7 +91,7 @@ Open **http://localhost:5173**. The dev server proxies `/api/*` to the backend, 
 
 ### 4. 60-second live smoke test, in a third cmd window, with the backend running
 ```bat
-cd corequest
+cd corequest-sarvam
 backend\.venv\Scripts\python backend\smoke_test.py
 ```
 The script exercises all six Sarvam products:
@@ -116,7 +116,7 @@ It prints the latency and tokens for each step and exits with code 1 if any chec
 
 ### Tests
 ```bat
-cd corequest\frontend
+cd corequest-sarvam\frontend
 npm test
 cd ..\backend
 .venv\Scripts\python -m pip install -r requirements-dev.txt
@@ -163,7 +163,7 @@ React 19 + Vite 8 + TS 7 + Tailwind 4 SPA  (all game state in localStorage + 10-
 The AI never mutates state directly. It returns typed actions (`LOG_SET`, `EDIT_LAST_SET`, `LOG_FOOD`, `SWAP_ACTIVE_EXERCISE`, `ADD_CUSTOM_EXERCISE`, `ACTIVATE_ZERO_ENERGY`, `TOGGLE_LOCATION_MODE`, `SET_SORENESS`, `UPDATE_SCHEDULE_AND_FOCUS`, `UPDATE_GOALS_AND_CONSTRAINTS`, `UNDO`, `ASK_COACH`). The frontend validates them and applies them in one deterministic reducer pass, as one undo snapshot per turn. Every number the player sees is computed locally.
 
 ```
-corequest/
+corequest-sarvam/
 ├── backend/            FastAPI: main.py · sarvam_client.py · prompts.py · schemas.py · smoke_test.py · tests/
 ├── frontend/src/       App.tsx · api.ts · i18n.ts · translation.ts · media.ts · audio.ts · components/ · state/
 ├── Dockerfile          single-service build (SPA + API)
