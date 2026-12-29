@@ -300,3 +300,11 @@ def test_system_prompt_is_static():
     assert len(prompts.SYSTEM_PROMPT) < 2200
     for banned in ("today", "date", "time"):
         assert f"{{{banned}}}" not in prompts.SYSTEM_PROMPT
+
+
+def test_placeholder_key_counts_as_missing():
+    from sarvam_client import SarvamClient
+
+    assert SarvamClient("your_sarvam_api_key_here").configured is False
+    assert SarvamClient(' "sk_test_123" ').api_key == "sk_test_123"
+    assert SarvamClient(None).configured is False

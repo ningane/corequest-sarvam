@@ -41,6 +41,7 @@ MODEL_VISION = "qwen38-27b"
 MODEL_VISION_FALLBACK = "glm5.3-flash"
 DEFAULT_SPEAKER = "shubh_enhi_ads"  # v4 persona id (never the v3 short name "shubh")
 TTS_LANGS = {"en-IN", "hi-IN", "te-IN"}  # en-US is rejected by Bulbul v4 Flash
+PLACEHOLDER_KEY = "your_sarvam_api_key_here"
 
 
 class SarvamError(Exception):
@@ -107,7 +108,9 @@ def _wrap(exc: Exception, model: str) -> SarvamError:
 
 class SarvamClient:
     def __init__(self, api_key: str | None, speaker: str = DEFAULT_SPEAKER):
-        self.api_key = (api_key or "").strip() or None
+        key = (api_key or "").strip().strip('"').strip("'")
+        # The .env.example placeholder counts as "no key" (clean offline mode, not 403s).
+        self.api_key = key if key and key != PLACEHOLDER_KEY else None
         self.speaker = (speaker or DEFAULT_SPEAKER).strip()
         self._sdk: AsyncSarvamAI | None = None
         self._oai: AsyncOpenAI | None = None
