@@ -65,7 +65,7 @@ PLAN_SYSTEM_PROMPT = (
     "- Train P.priorityMuscles at least twice a week. joint_friendly: low-impact only. short_time: compounds only. "
     "desk_posture: add upper-back/rear-delt work.\n"
     "- kg = conservative starting load for P.experience (dumbbells per hand); null for bodyweight, holds and cardio.\n"
-    "- Vary exercises across days. title: max 6 words, English. coachIntro: 2 short sentences written as L says."
+    "- Vary exercises across days. title: max 6 words, English. coachIntro: 2 short sentences in the language that L asks for."
 )
 
 # --- Sarvam Prism (sarvam-prism, POST /v2/systemone) fast-path router -------------------

@@ -443,3 +443,11 @@ def test_no_invented_check_in():
         main.intent_guards(keep, text)
         assert keep["actions"], text
 
+
+def test_prompt_echo_is_stripped():
+    intro = "L says focus on heavy compound lifts to rebuild strength. L says finish each session with a brief cardio burst."
+    assert main.strip_prompt_echo(intro) == "Focus on heavy compound lifts to rebuild strength. Finish each session with a brief cardio burst."
+    assert main.strip_prompt_echo("As L says, keep going!") == "Keep going!"
+    assert main.strip_prompt_echo("Lats day? Let's go.") == "Lats day? Let's go."
+    assert main.strip_prompt_echo("") == ""
+

@@ -399,6 +399,15 @@ def food_backstop(result: dict[str, Any], text: str) -> None:
 _TTS_STRIP = re.compile(r"[\U0001F000-\U0001FAFF☀-➿️‍*_#`~|<>\[\]{}]")
 
 
+# Live: a plan intro came back as "L says focus on heavy compounds. L says finish with cardio."
+# (the model quoted its own "as L says" instruction). Strip that echo from coach-facing text.
+_L_ECHO = re.compile(r"(^|[.!?।]\s+)(?:as\s+)?L\s+(?:says|asks)[:,]?\s+(\S)", re.IGNORECASE)
+
+
+def strip_prompt_echo(text: str) -> str:
+    return _L_ECHO.sub(lambda m: m.group(1) + m.group(2).upper(), text or "")
+
+
 def clean_for_tts(text: str) -> str:
     """Bulbul reads emoji/markdown literally; keep words, numbers and punctuation only."""
     t = _TTS_STRIP.sub("", text).replace("—", ", ").replace("–", ", ")
@@ -525,6 +534,7 @@ async def api_action(req: ActionRequest, request: Request) -> dict[str, Any]:
             log.warning("Prism router unavailable (%s); falling through to %s", exc.code, MODEL_CHAT)
         if result is None:
             result = await llm_turn(text, summary, steps)
+            result["coachReply"] = strip_prompt_echo(result.get("coachReply", ""))
             intent_guards(result, text)
             food_backstop(result, text)
 
@@ -562,6 +572,7 @@ async def api_generate_plan(req: PlanRequest, request: Request) -> dict[str, Any
         log.warning("plan: unparseable output (finish=%s): %r", finish, raw[:160])
         raise SarvamError("BAD_JSON", "Sarvam-105B returned an unreadable plan.", 502, MODEL_CHAT)
     plan = normalize_plan(obj, catalog_ids, free, req.exercisesPerSession)
+    plan["coachIntro"] = strip_prompt_echo(plan.get("coachIntro", ""))
     if not script_ok(plan["coachIntro"], req.profile.language):
         plan["coachIntro"] = ""  # the client shows its own localized "plan ready" line instead
     if not plan["days"]:

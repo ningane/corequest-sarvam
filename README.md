@@ -127,7 +127,7 @@ cd ..\backend
 .venv\Scripts\python -m pytest -q tests
 ```
 - **Frontend:** 69 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend (including the first-run tour, tooltips and example commands).
-- **Backend:** 30 tests, all Sarvam calls faked, so no key or network is needed.
+- **Backend:** 31 tests, all Sarvam calls faked, so no key or network is needed.
 - **Live:** `backend/smoke_test.py` passes 12/12 against the real Sarvam API, both locally and against the Vercel deployment.
 
 ---
