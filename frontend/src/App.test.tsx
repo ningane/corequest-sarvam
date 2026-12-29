@@ -331,6 +331,22 @@ describe("coach tasks: swaps really happen", () => {
     expect(screen.getByText(new RegExp(`Swapped Incline Dumbbell Press → ${q.englishName}`))).toBeTruthy();
   });
 
+  it("logs the numbers you typed even when the model drops them", async () => {
+    mockBackend({
+      "/api/action": () =>
+        reply([
+          { type: "LOG_SET", exercise: "Incline Dumbbell Press", metric: "reps", rpe: 9 },
+          { type: "LOG_FOOD", item: "200g paneer", grams: 200 },
+        ]),
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    sendCommand("Did 3x8 incline db 20kg, last rep was rough, also ate 200g paneer");
+    await waitFor(() => expect(gameStore.getState().logs.meals.length).toBe(1));
+    expect(gameStore.getState().logs.sets.at(-1)).toMatchObject({ exercise: "Incline Dumbbell Press", sets: 3, value: 8, weightKg: 20 });
+    expect(screen.getByText(/CRIT! 3×8 @ 20kg/)).toBeTruthy();
+  });
+
   it("never logs a set from 'I can't do 3x10' and clears the old 'logged' line", async () => {
     let next: unknown[] = [{ type: "LOG_SET", exercise: "Incline Dumbbell Press", metric: "reps", sets: 1, value: 10, weightKg: 17.5 }];
     mockBackend({ "/api/action": () => reply(next, "Noted.") });

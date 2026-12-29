@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { renderMsg, renderSummary } from "../i18n";
-import { applyActionResponse, localResponse } from "./engine";
+import { applyActionResponse, completeSetup, localResponse } from "./engine";
 import { findNamedQuest, swapRequestTarget } from "./intent";
 import { parseLocalCommand } from "./localParser";
+import { generateOfflinePlan } from "./planner";
 import { createSeedState } from "./seedData";
 import { GameStore } from "./store";
 import type { AiAction, AppState } from "./types";
@@ -115,6 +116,17 @@ describe("engine swap contract", () => {
     expect(q.preSoreSwap?.englishName).toBe("Incline Dumbbell Press"); // restored once the shoulder is fine
     // one swap (the check-in's); the model's SWAP in the same turn is skipped
     expect(renderSummary("en-IN", r.state.ui.lastActionSummary)).toBe(`Check-in: Mid · Shoulders | Swapped Incline Dumbbell Press → ${q.englishName}`);
+  });
+
+  it("a new plan still respects today's sore spots", () => {
+    const sore = run(seed(), [{ type: "SET_SORENESS", readiness: "mid", soreMuscles: ["shoulders"] }]).state;
+    const plan = generateOfflinePlan({ ...sore.profile, goals: ["build_muscle"], priorityMuscles: ["shoulders", "chest"] }, sore.session.date);
+    const after = completeSetup(sore, { ...sore.profile, goals: ["build_muscle"], priorityMuscles: ["shoulders", "chest"] }, plan).state;
+    const open = after.session.todayExercises.filter((q) => q.completedSets < q.targetSets);
+    const upper = open.filter((q) => ["shoulders", "chest", "arms"].includes(q.muscleGroup));
+    expect(upper.length).toBeGreaterThan(0); // today's plan day really has shoulder-loading work
+    for (const q of upper) expect(q.jointFriendly).not.toBe(false);
+    expect(open.some((q) => q.preSoreSwap)).toBe(true); // ...and at least one was swapped for the sore shoulder
   });
 
   it("keeps the exercise when a photo shows the gear it already uses", () => {

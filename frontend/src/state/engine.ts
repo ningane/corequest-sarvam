@@ -678,12 +678,9 @@ function toggleLocationOp(d: AppState, a: Extract<AiAction, { type: "TOGGLE_LOCA
   return msg(mode === "room" ? "sum.room" : "sum.gym");
 }
 
-function setSorenessOp(d: AppState, a: Extract<AiAction, { type: "SET_SORENESS" }>, c: TurnCtx): string | null {
-  const readiness = normalizeReadiness(a.readiness) ?? d.session.readiness;
-  const sore = a.soreMuscles !== undefined ? normalizeSoreList(a.soreMuscles) : d.session.soreMuscles;
-  d.session.readiness = readiness;
-  d.session.soreMuscles = sore;
-  d.session.checkedIn = true;
+/** Joint-friendly swaps for today's sore spots, restored once a spot is fine. Returns swap summaries. */
+function applySoreSwaps(d: AppState, c?: TurnCtx): string[] {
+  const sore = d.session.soreMuscles;
   const room = d.session.locationMode === "room";
   const swaps: string[] = [];
   d.session.todayExercises = d.session.todayExercises.map((q) => {
@@ -693,7 +690,7 @@ function setSorenessOp(d: AppState, a: Extract<AiAction, { type: "SET_SORENESS" 
       const lib = jointFriendlyAlternativeFor(q, room);
       if (lib) {
         const alt = questFromLibrary(lib, d.profile, { sets: q.targetSets });
-        c.replaced.push(q.id);
+        c?.replaced.push(q.id);
         d.session.swappedOut = [...(d.session.swappedOut ?? []), q.englishName].slice(-20);
         swaps.push(msg("sum.swappedFrom", { from: q.englishName, name: alt.englishName }));
         return { ...alt, id: q.id, completedSets: Math.min(q.completedSets, alt.targetSets), gymVariant: q.gymVariant, roomVariant: q.roomVariant, preSoreSwap: toVariant(q) };
@@ -705,6 +702,16 @@ function setSorenessOp(d: AppState, a: Extract<AiAction, { type: "SET_SORENESS" 
     }
     return q;
   });
+  return swaps;
+}
+
+function setSorenessOp(d: AppState, a: Extract<AiAction, { type: "SET_SORENESS" }>, c: TurnCtx): string | null {
+  const readiness = normalizeReadiness(a.readiness) ?? d.session.readiness;
+  const sore = a.soreMuscles !== undefined ? normalizeSoreList(a.soreMuscles) : d.session.soreMuscles;
+  d.session.readiness = readiness;
+  d.session.soreMuscles = sore;
+  d.session.checkedIn = true;
+  const swaps = applySoreSwaps(d, c);
   for (const q of d.session.todayExercises) if (q.completedSets < q.targetSets) applyLoadScaling(q, d.session);
   d.session.recoveryBuffActive = readiness === "cooked" || sore.length > 0;
   const checkin = msg("sum.checkin", { readiness, sore: sore.join(",") });
@@ -1093,13 +1100,14 @@ export function completeSetup(state: AppState, profile: UserProfile, plan: Weekl
   d.session.todayExercises = sessionFromPlanDay(planDay, d.session.locationMode);
   d.session.activeExerciseIndex = 0;
   d.session.zeroEnergyActive = false;
+  const swaps = applySoreSwaps(d); // a new plan still respects today's sore spots
   for (const q of d.session.todayExercises) applyLoadScaling(q, d.session);
   refreshBossElements(d, today);
   d.ui.coachMessage = str(coachIntro, 400) || (planDay ? msg("coach.planReady") : msg("coach.freeDay"));
   d.ui.activeWidget = { type: "SCHEDULE_EDITOR", data: {} };
-  const summary = msg("sum.plan", { days: d.profile.trainingDaysPerWeek });
-  d.ui.lastActionSummary = summary;
-  return { state: d, fx: [], summaries: [summary] };
+  const summaries = [msg("sum.plan", { days: d.profile.trainingDaysPerWeek }), ...swaps];
+  d.ui.lastActionSummary = joinSummaries(summaries);
+  return { state: d, fx: [], summaries };
 }
 
 /** Optional bonus flow on a protected free day (does not consume the free-day protection). */

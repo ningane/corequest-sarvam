@@ -12,6 +12,7 @@ import WidgetSlot from "./components/WidgetSlot";
 import { t } from "./i18n";
 import { compressImage, MediaUnsupportedError, useRecorder } from "./media";
 import { HINTS_KEY, readFlag, TOUR_KEY, writeFlag } from "./onboarding";
+import { nameSimilarity } from "./state/gameMath";
 import { findNamedQuest } from "./state/intent";
 import { parseLocalCommand } from "./state/localParser";
 import { exercisesPerSession, generateOfflinePlan, planCatalog, planFromAi } from "./state/planner";
@@ -38,11 +39,22 @@ const AI_TASKS = new Set<AiAction["type"]>([
  * user named. Questions and negated clauses ("I can't do 3x10") never turn into logs.
  */
 function withBackstops(resp: ActionResponse, text: string, s: AppState): AiAction[] {
-  const actions = [...resp.actions];
+  let actions = [...resp.actions];
   const has = (type: AiAction["type"]) => actions.some((a) => a.type === type);
   const isQuestion = QUESTION.test(text);
   const aiTask = actions.some((a) => AI_TASKS.has(a.type));
   const local = parseLocalCommand(text, s).actions;
+  // The user's own numbers win: "3x8 incline db 20kg" logs exactly 3×8 @ 20 kg even if the model
+  // dropped them (live, it once logged that sentence as 1×10 with no weight).
+  const typed = local.filter((x) => x.type === "LOG_SET");
+  const aiSets = actions.filter((x) => x.type === "LOG_SET");
+  if (typed.length && aiSets.length) {
+    actions = actions.map((a) => {
+      if (a.type !== "LOG_SET") return a;
+      const m = typed.find((l) => nameSimilarity(l.exercise, a.exercise) >= 0.5) ?? (typed.length === 1 && aiSets.length === 1 ? typed[0] : undefined);
+      return m ? { ...a, metric: m.metric ?? a.metric, sets: m.sets ?? a.sets, value: m.value ?? a.value, weightKg: m.weightKg ?? a.weightKg } : a;
+    });
+  }
   // "My shoulder hurts": record the sore spot first, so loads drop and the swap below is joint-friendly.
   const sore = !has("SET_SORENESS") ? local.find((x) => x.type === "SET_SORENESS") : undefined;
   if (sore) actions.unshift(sore);
