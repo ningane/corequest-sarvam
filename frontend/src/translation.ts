@@ -57,6 +57,7 @@ export function useCardTranslations(state: AppState, online: boolean): { transla
     }
     const batch = [...missing.entries()].slice(0, 8);
     batch.forEach(([key]) => inFlight.current.add(key));
+    const telemetryBefore = gameStore.getState().ui.lastTelemetry;
     setPending((n) => n + 1);
     api
       .translateCards({
@@ -74,7 +75,10 @@ export function useCardTranslations(state: AppState, online: boolean): { transla
           .filter((tr) => ids.has(tr.key))
           .map((tr) => ({ key: tr.key, questIds: ids.get(tr.key)!, copy: tr.copy }));
         if (entries.length) gameStore.saveTranslations(target, entries);
-        if (res.telemetry?.modelsUsed?.length) gameStore.setTelemetry({ ...res.telemetry, source: "sarvam" });
+        // Show Mayura in the pill unless a newer AI turn already reported its own telemetry.
+        if (res.telemetry?.modelsUsed?.length && gameStore.getState().ui.lastTelemetry === telemetryBefore) {
+          gameStore.setTelemetry({ ...res.telemetry, source: "sarvam" });
+        }
         res.failed.forEach((k) => failedKeys.current.add(k));
         if (res.failed.length) setFailed(true);
       })

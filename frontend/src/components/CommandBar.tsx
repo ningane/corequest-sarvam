@@ -26,8 +26,11 @@ function telemetryText(tl: SarvamTelemetry | null, lang: AppState["profile"]["la
   if (tl.source === "local") return t(lang, "tele.local");
   const steps = tl.steps?.length ? tl.steps : tl.modelsUsed.map((m) => ({ model: m, ms: 0, tokens: undefined }));
   const chain = steps.map((s) => `${SHORT[s.model] ?? s.model}${s.ms ? ` ${s.ms}ms` : ""}`).join(" → ");
-  const tokens = tl.fastPathUsed ? t(lang, "tele.fastPath") : `${tl.totalTokens} ${t(lang, "tele.tokens")}`;
-  return `${chain} | ${tokens}${tl.cachedTokens ? ` (${tl.cachedTokens} cached)` : ""}`;
+  if (tl.fastPathUsed) return `${chain} | ${t(lang, "tele.fastPath")}`;
+  // The 1,000-token budget is about the LLM call; Prism input tokens are billed separately (output ₹0).
+  const llm = tl.llmTokens ?? tl.totalTokens;
+  if (!llm) return chain; // e.g. a Mayura-only translation call
+  return `${chain} | ${llm} ${t(lang, "tele.tokens")}${tl.cachedTokens ? ` (${tl.cachedTokens} cached)` : ""}`;
 }
 
 interface Props {

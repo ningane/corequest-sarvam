@@ -50,10 +50,28 @@ body::after {
   z-index: 60;
 }
 
-/* Devanagari / Telugu read better slightly larger than the pixel font. */
-html[lang="hi-IN"] .font-pixel,
-html[lang="te-IN"] .font-pixel {
+/* Hindi / Telugu: Press Start 2P has no Devanagari or Telugu glyphs, so they fall back to
+   Noto and render ~25% smaller than the pixel Latin around them. Give localized pixel UI a
+   readable size (unlayered rules win over Tailwind's layered utilities). */
+html:is([lang="hi-IN"], [lang="te-IN"]) .font-pixel {
   line-height: 1.6;
+}
+html:is([lang="hi-IN"], [lang="te-IN"]) .pixel-btn {
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+html:is([lang="hi-IN"], [lang="te-IN"]) .chip {
+  font-size: 0.7rem;
+}
+html:is([lang="hi-IN"], [lang="te-IN"]) .font-pixel.text-\[9px\] { font-size: 11px; }
+html:is([lang="hi-IN"], [lang="te-IN"]) .font-pixel.text-\[10px\] { font-size: 12px; }
+html:is([lang="hi-IN"], [lang="te-IN"]) .font-pixel.text-\[11px\] { font-size: 13px; }
+html:is([lang="hi-IN"], [lang="te-IN"]) .font-pixel.text-xs { font-size: 0.85rem; }
+/* The हि / తె language pills themselves, in every UI language. */
+.pixel-btn:is([lang="hi-IN"], [lang="te-IN"]) {
+  font-size: 0.9rem;
+  padding-top: 0.32rem;
+  padding-bottom: 0.32rem;
 }
 
 /* ---------- Pixel boxes (notched corners) ---------- */

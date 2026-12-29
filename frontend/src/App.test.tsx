@@ -132,7 +132,7 @@ describe("CoreQuest app", () => {
     const s = gameStore.getState();
     expect(s.boss.currentHp).toBeLessThan(before);
     expect(s.session.staminaPotionType).toBe("lean_stamina"); // deterministic table: 200 g paneer -> 6.9 g/100 kcal
-    expect(screen.getByText(/Prism 44ms → 105B-Conv 410ms \| 770 tokens/)).toBeTruthy();
+    expect(screen.getByText(/Prism 44ms → 105B-Conv 410ms \| 610 tokens/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /Undo/ }));
     expect(gameStore.getState().boss.currentHp).toBe(before);
     expect(gameStore.getState().session.staminaBuffActive).toBe(false);
