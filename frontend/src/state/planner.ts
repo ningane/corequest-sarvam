@@ -342,3 +342,72 @@ export function buildMiniQuest(profile: UserProfile, todayMuscle: string, mode: 
     return mode === "room" ? applyLocation(v, "room") : v;
   });
 }
+
+// ---------------------------------------------------------------------------
+// Sarvam plan hydration (POST /api/generate-plan returns library ids only)
+// ---------------------------------------------------------------------------
+export interface AiPlanDay {
+  day: number;
+  title?: string;
+  exercises: Array<{ id: string; sets?: number; value?: number; kg?: number | null }>;
+}
+export interface AiPlan {
+  title?: string;
+  coachIntro?: string;
+  days: AiPlanDay[];
+}
+
+/** Catalog the planner LLM may choose from: usable with the user's gear and constraints. */
+export function planCatalog(profile: UserProfile): Array<{ id: string; muscle: string; pattern: string; metric: string }> {
+  const equipment = gearEquipment(profile.gear);
+  const joint = profile.constraints.includes("joint_friendly");
+  const noJumping = joint || profile.constraints.includes("no_jumping");
+  return LIBRARY.filter((e) => (usable(e, equipment, "gym") || e.room) && !(noJumping && e.highImpact) && (!joint || e.jointFriendly)).map(
+    (e) => ({ id: e.id, muscle: e.muscleGroup, pattern: e.pattern, metric: e.metric }),
+  );
+}
+
+/**
+ * Turns the AI's compact weekly split into full quest cards. Any training day
+ * the AI skipped (or filled with < 2 valid moves) comes from the offline
+ * planner, so the week is always complete.
+ */
+export function planFromAi(ai: AiPlan, profile: UserProfile, todayKey: string): WeeklyPlan | null {
+  const offline = generateOfflinePlan(profile, todayKey);
+  const perSession = exercisesPerSession(profile);
+  const days: Array<PlanDay | null> = [null, null, null, null, null, null, null];
+  let usedAi = 0;
+  for (const weekday of trainingDays(profile.freeDays)) {
+    const fallback = offline.days[weekday];
+    const aiDay = ai.days.find((d) => d.day === weekday);
+    const quests = (aiDay?.exercises ?? [])
+      .slice(0, perSession)
+      .map((e, i) => {
+        const lib = LIB_BY_ID[e.id];
+        if (!lib) return null;
+        const role = lib.metric === "minutes" ? "finisher" : lib.metric === "seconds" ? "skill" : i < 2 ? "main" : "accessory";
+        return questFromPlanEntry(e, profile, role);
+      })
+      .filter((q): q is ExerciseQuest => !!q);
+    if (aiDay && quests.length >= 2) {
+      usedAi++;
+      const location = fallback?.location ?? (profile.gear === "bodyweight" ? "room" : "gym");
+      days[weekday] = {
+        title: aiDay.title?.trim() || fallback?.title || "Quest",
+        focus: Array.from(new Set(quests.map((q) => q.muscleGroup))).filter((m) => m !== "cardio" && m !== "mobility"),
+        location,
+        exercises: location === "room" ? quests.map((q) => applyLocation(q, "room")) : quests,
+      };
+    } else {
+      days[weekday] = fallback;
+    }
+  }
+  if (!usedAi) return null;
+  return {
+    title: ai.title?.trim() || offline.title,
+    source: "sarvam",
+    generatedAt: todayKey,
+    days,
+    coachIntro: ai.coachIntro?.trim() || undefined,
+  };
+}

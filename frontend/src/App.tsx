@@ -11,9 +11,10 @@ import TopBar, { type AiStatus } from "./components/TopBar";
 import WidgetSlot from "./components/WidgetSlot";
 import { t } from "./i18n";
 import { parseLocalCommand } from "./state/localParser";
-import { generateOfflinePlan } from "./state/planner";
+import { exercisesPerSession, generateOfflinePlan, planCatalog, planFromAi } from "./state/planner";
 import { gameStore, useGameState } from "./state/store";
-import type { TelemetryStep, UserProfile } from "./state/types";
+import type { TelemetryStep, UserProfile, WeeklyPlan } from "./state/types";
+import { useCardTranslations } from "./translation";
 
 export default function App() {
   const state = useGameState();
@@ -23,8 +24,10 @@ export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [busy, setBusy] = useState<BusyState>("idle");
   const [status, setStatus] = useState<AiStatus>("checking");
+  const [planBusy, setPlanBusy] = useState(false);
   const statusRef = useRef<AiStatus>("checking");
   statusRef.current = status;
+  const { translating, failed: translationFailed } = useCardTranslations(state, status === "online");
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -131,8 +134,44 @@ export default function App() {
     }
   };
 
-  const submitSetup = (profile: UserProfile) => {
-    gameStore.completeSetup(profile, generateOfflinePlan(profile, gameStore.getState().session.date));
+  /** 30-second setup -> Sarvam-105B weekly split (offline planner if the AI is unavailable). */
+  const submitSetup = async (profile: UserProfile) => {
+    const today = gameStore.getState().session.date;
+    let plan: WeeklyPlan | null = null;
+    let intro: string | null = null;
+    let telemetry = null;
+    if (statusRef.current === "online") {
+      setPlanBusy(true);
+      try {
+        const res = await api.generatePlan({
+          profile: {
+            language: profile.language,
+            goals: profile.goals,
+            priorityMuscles: profile.priorityMuscles,
+            experience: profile.experience,
+            gear: profile.gear,
+            sessionMinutes: profile.sessionMinutes,
+            constraints: profile.constraints,
+            freeDays: profile.freeDays,
+          },
+          catalog: planCatalog(profile),
+          exercisesPerSession: exercisesPerSession(profile),
+        });
+        plan = planFromAi(res.plan, profile, today);
+        intro = res.plan.coachIntro || null;
+        telemetry = res.telemetry;
+      } catch (e) {
+        setNotice({ kind: "warn", text: `${t(profile.language, "setup.offlinePlan")} (${e instanceof ApiError ? e.code : "ERROR"})` });
+      } finally {
+        setPlanBusy(false);
+      }
+    }
+    if (!plan) {
+      plan = generateOfflinePlan(profile, today);
+      if (statusRef.current !== "online") setNotice({ kind: "info", text: t(profile.language, "setup.offlinePlan") });
+    }
+    gameStore.completeSetup(profile, plan, intro);
+    if (telemetry) gameStore.setTelemetry({ ...telemetry, source: "sarvam" });
     setSetupOpen(false);
   };
 
@@ -143,7 +182,7 @@ export default function App() {
         <div className="flex min-w-0 flex-col gap-1">
           <BossArena state={state} />
           <ReadinessBar state={state} />
-          <ActiveQuestCard state={state} translating={false} translationFailed={lang !== "en-IN"} onAddCustom={() => setCustomOpen(true)} />
+          <ActiveQuestCard state={state} translating={translating} translationFailed={translationFailed} onAddCustom={() => setCustomOpen(true)} />
         </div>
         <div className="flex min-w-0 flex-col gap-1 lg:sticky lg:top-2 lg:self-start">
           <WidgetSlot state={state} />
@@ -169,9 +208,9 @@ export default function App() {
       {setupOpen && (
         <SetupModal
           profile={state.profile}
-          busy={false}
+          busy={planBusy}
           error={null}
-          onSubmit={submitSetup}
+          onSubmit={(p) => void submitSetup(p)}
           onClose={() => setSetupOpen(false)}
           onReset={() => {
             gameStore.resetDemo();
