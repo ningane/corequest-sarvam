@@ -47,13 +47,14 @@ All six share a single `SARVAM_API_KEY`. It is only ever read from `backend/.env
 | 3 | **Mayura** | `mayura:v1` | `POST /translate` · `sarvamai` `text.translate` (`mode="code-mixed"`, <1,000 chars per call) | Translates Quest Cards (name, starter advice, 3 cues) into hi-IN / te-IN, cached per exercise and language in `localStorage` | `backend/sarvam_client.py` → `translate()` · `backend/main.py` → `/api/translate-card` · `frontend/src/translation.ts` |
 | 4 | **Saaras v4** | `saaras:v4` | `POST /speech-to-text` · `sarvamai` `speech_to_text.transcribe` (`mode="codemix"` + gym `keyterms`) | Optional mic: Hinglish/Tenglish speech becomes a transcript that feeds the same `/api/action` turn | `backend/sarvam_client.py` → `transcribe()` · `backend/main.py` → `/api/transcribe` · `backend/prompts.py` → `KEYTERMS` · `frontend/src/media.ts` |
 | 5 | **Bulbul v4 Flash** | `bulbul:v4-flash` | `POST /text-to-speech` · `sarvamai` `text_to_speech.convert` (`language_code` en-IN/hi-IN/te-IN, speaker `shubh_enhi_ads`, `enable_preprocessing=True`, MP3) | Optional Voice ON: speaks the 2-sentence coach callout in your language | `backend/sarvam_client.py` → `tts()` · `backend/main.py` → `/api/action` · `frontend/src/audio.ts` |
-| 6 | **Token Factory Vision** | `qwen38-27b` (fallback `glm5.3-flash`) | `POST /v2/chat/completions` with an inline `data:image/jpeg;base64,…` `image_url` block (`reasoning_effort="none"`) | Optional camera: point at free gym equipment for a Chaos swap, or at a meal or thali for a Stamina Potion | `backend/main.py` → `vision_turn()` · `frontend/src/media.ts` → `compressImage()` (≤512 px JPEG) |
+| 6 | **Token Factory Vision** | `qwen38-27b` (fallback `glm5.3-flash`) | `POST /v2/chat/completions` with an inline `data:image/jpeg;base64,…` `image_url` block, JSON mode, and reasoning off (`"none"` for qwen, `"low"` for glm, which rejects `"none"`) | Optional camera: point at free gym equipment for a Chaos swap, or at a meal or thali for a Stamina Potion | `backend/main.py` → `vision_turn()` · `frontend/src/media.ts` → `compressImage()` (≤512 px JPEG) |
 
-### ≤1,000-token turn budget
-- **Static, prefix-cacheable system prompt.** `prompts.SYSTEM_PROMPT` is byte-for-byte identical on every call, with no timestamps or user state, so Sarvam serves it at the cached-input rate (₹0.25 per 1M tokens vs ₹10).
-- **Compact `stateSummary` + user text** (~220 tokens). It holds only lang, persona, goals, readiness, sore, mode, `activeEx` and `lastSet`. Logs and history are never sent.
-- **`max_tokens=350`.** Truncated JSON is repaired safely: a half-written action is dropped, never half-applied.
-- **The Prism fast path costs 0 LLM tokens.** Prism bills input tokens only (₹4 per 1M, output ₹0).
+### ≤1,000-token turn budget (measured live)
+- **Static, prefix-cacheable system prompt.** `prompts.SYSTEM_PROMPT` is byte-for-byte identical on every call: no timestamps and no user state. It measures about **490 tokens** on Sarvam's tokenizer, and after the first call Sarvam serves 480–700 prompt tokens from cache (₹0.25 per 1M tokens instead of ₹10).
+- **Compact wire format.** The model speaks the spec's "compact JSON schema with short keys": short action names (`LOG`, `SWAP`, `SORE`, …) and value keys that carry the metric (`reps` / `secs` / `mins`). `backend/schemas.py` expands them back into the full action registry, so the frontend only ever sees canonical actions.
+- **Compact `stateSummary` + user text + one language line** (~180 tokens). It holds only lang, persona, goals, readiness, sore, mode, `activeEx` and `lastSet`; logs and history are never sent. The per-turn `L=` line sits in the user message, so it never breaks the cache.
+- **`max_tokens` is sized per request** (at most 350, typically about 300), so prompt plus completion stays ≤1,000. Measured 105B turns run **720–830 tokens**. Truncated JSON is repaired safely: a half-written action is dropped, never half-applied.
+- **The Prism fast path costs 0 LLM tokens.** It takes about 60 ms when warm and ~1 s on a cold first call. Prism bills input tokens only (₹4 per 1M, output ₹0).
 - **Lazy multimodal.** Saaras, Bulbul, vision and Mayura only fire on an explicit user action: tapping the mic, turning Voice ON, sending a photo, or switching language on an uncached card.
 
 ---
@@ -122,8 +123,9 @@ cd ..\backend
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q tests
 ```
-- **Frontend:** 49 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend.
-- **Backend:** 19 tests, all Sarvam calls faked, so no key or network is needed.
+- **Frontend:** 50 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend.
+- **Backend:** 24 tests, all Sarvam calls faked, so no key or network is needed.
+- **Live:** `backend/smoke_test.py` passes 12/12 against the real Sarvam API.
 
 ---
 
@@ -177,6 +179,13 @@ corequest-sarvam/
 - **`sarvamai>=0.1.53` → `>=0.1.52,<0.2`.** As of Dec 2026, 0.1.53 exists only as a pre-release (`0.1.53a1`), so `>=0.1.53` silently installs an alpha SDK. The REST fields used (`language_code`, JSON-array `keyterms`, Prism `criteria`) were checked against both the docs and SDK 0.1.52.
 - **Plate Math plates.** The spec's code listed a 15 kg plate, but its own example, blueprint and copy all say "50 kg = 10 + 5 per side". The default set is therefore `[20, 10, 5, 2.5, 1.25]`, and a custom list can be passed in.
 - **Boss HP 1,200 → 2,400 per session (`BASE_HP_PER_SESSION`).** With Momentum (up to 2.5x), weakness and crits stacked on the spec's 1,200, a weekly boss fell in about 1.3 sessions. At 2,400 it takes roughly 3 of the planned sessions. It's a one-line constant if you prefer the original.
+- **Prompt ~490 tokens instead of ~380.** In a live 14-case EN/HI/TE eval, shorter variants scored 6–10/14 because the model described actions without emitting them, while this prompt scored 13–14/14. The strict ≤1,000-token turn budget is kept by sizing `max_tokens` per request rather than by starving the prompt.
+- **Language is enforced, not hoped for.**
+  - A per-turn `L=` line names the reply script.
+  - The server checks the script of every reply; a wrong one (e.g. Marathi for an English UI, or romanized Telugu) is re-rendered by Mayura.
+  - A wrong-language boss taunt is dropped.
+- **Schedules and plans use day names** ("Wed", "Sun"), because live outputs mixed Sun=0 and Mon=0 numbering.
+- **Deterministic backstops on the AI's actions.** `EDIT_LAST_SET` needs a real correction cue (live, the model sometimes read "last rep was rough" as an edit). An obvious set or meal the model skipped ("3x8 incline db 20kg", "200g paneer") is added by the offline parser. Questions are never turned into logs.
 - **Small rule fixes:**
   - Standard meals give the +10% their label promises; the spec's formula gave +15%.
   - Cardio damage counts sets × minutes.

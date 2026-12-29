@@ -176,7 +176,7 @@ class SarvamClient:
         max_tokens: int = 350,
         temperature: float = 0.5,
         json_mode: bool = True,
-        reasoning_off: bool = False,
+        reasoning_effort: str | None = None,
         timeout: float = 25,
     ) -> tuple[str, Step, str | None]:
         """OpenAI-compatible /v2/chat/completions call. Returns (content, step, finish_reason)."""
@@ -189,9 +189,11 @@ class SarvamClient:
         }
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}
-        if reasoning_off:
-            # Open-weight reasoning models default to thinking; reasoning tokens would eat max_tokens.
-            kwargs["reasoning_effort"] = "none"
+        if reasoning_effort:
+            # Open-weight reasoning models default to thinking, and reasoning tokens count against
+            # max_tokens (empty replies). Allowed values differ: qwen38-27b takes "none",
+            # glm5.3-flash only low|high|max. sarvam-105b-conversations never needs it.
+            kwargs["reasoning_effort"] = reasoning_effort
         t0 = time.perf_counter()
         try:
             resp = await self.oai().chat.completions.create(**kwargs)
@@ -216,16 +218,17 @@ class SarvamClient:
         return content, step, (choice.finish_reason if choice else None)
 
     # ------------------------------------------------------------- Mayura
-    async def translate(self, text: str, target: str) -> tuple[str, Step]:
+    async def translate(self, text: str, target: str, source: str = "en-IN") -> tuple[str, Step]:
         if len(text) > 1000:  # mayura:v1 limit is 1000 characters per request
             raise SarvamError("TOO_LONG", "Translation input over 1000 characters.", 400, MODEL_TRANSLATE)
         t0 = time.perf_counter()
         try:
             resp = await self.sdk().text.translate(
                 input=text,
-                source_language_code="en-IN",
+                source_language_code=source,
                 target_language_code=target,
-                mode="code-mixed",
+                # code-mixed keeps gym words in English for hi-IN/te-IN; English output uses formal.
+                mode="formal" if target == "en-IN" else "code-mixed",
                 model=MODEL_TRANSLATE,
                 numerals_format="international",
                 request_options={"timeout_in_seconds": 12, "max_retries": 1},

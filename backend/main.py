@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import re
 import time
@@ -203,6 +204,65 @@ def fast_response(choice: str, text: str, summary: StateSummary) -> dict[str, An
     return base
 
 
+_SCRIPT_RANGES = {"hi-IN": (0x0900, 0x097F), "te-IN": (0x0C00, 0x0C7F)}
+
+
+def script_ok(text: str, lang: str) -> bool:
+    """en-IN must contain no Indic script; hi-IN needs Devanagari, te-IN needs Telugu script."""
+    if not text:
+        return True
+    indic = [ch for ch in text if 0x0900 <= ord(ch) <= 0x0DFF]
+    if lang == "en-IN":
+        return not indic
+    lo, hi = _SCRIPT_RANGES.get(lang, (0, 0))
+    return bool(indic) and all(lo <= ord(ch) <= hi for ch in indic)
+
+
+async def enforce_language(result: dict[str, Any], lang: str, steps: list[Step]) -> None:
+    """Safety net: a reply in the wrong script (e.g. Marathi for en-IN, romanized Telugu) is
+    re-rendered by Mayura so the UI and Bulbul TTS always get the user's language."""
+    reply = result.get("coachReply") or ""
+    if reply and not script_ok(reply, lang):
+        try:
+            fixed, step = await client.translate(reply[:1000], lang, source="auto")
+            steps.append(step)
+            if script_ok(fixed, lang):
+                result["coachReply"] = " ".join(fixed.split())[:400]
+        except SarvamError as exc:
+            log.info("language guard skipped (%s)", exc.code)
+    taunt = result.get("bossTaunt") or ""
+    if taunt and not script_ok(taunt, lang):
+        result["bossTaunt"] = None
+
+
+_CORRECTION = re.compile(
+    r"\b(wait|actually|make (?:that|it)|change (?:that|it)|fix|correct|correction|typo|mistake|wrong|meant|sorry|edit|"
+    r"update (?:that|it)|should be|it was|not\s+\d|galat|galti|nahi|nahin|asal|tappu|kaadu|kadu)\b|गलत|नहीं|తప్పు|కాదు",
+    re.IGNORECASE,
+)
+
+
+def intent_guards(result: dict[str, Any], text: str) -> None:
+    """Deterministic checks on the model's actions.
+
+    EDIT_LAST_SET is only honoured when U actually corrects something ("wait, 17.5kg",
+    "make that 30s", "galat hai"). The model sometimes reads "last rep was rough" as an
+    edit of the last log; then the edit is dropped and its RPE moves onto the new set.
+    """
+    acts = result.get("actions") or []
+    edits = [a for a in acts if a.get("type") == "EDIT_LAST_SET"]
+    if not edits:
+        return
+    short_number_fix = len(text.split()) <= 4 and bool(re.search(r"\d", text))
+    if _CORRECTION.search(text) or short_number_fix:
+        return
+    logs = [a for a in acts if a.get("type") == "LOG_SET"]
+    for e in edits:
+        if logs and e.get("rpe") and not logs[-1].get("rpe"):
+            logs[-1]["rpe"] = e["rpe"]
+    result["actions"] = [a for a in acts if a.get("type") != "EDIT_LAST_SET"]
+
+
 _TTS_STRIP = re.compile(r"[\U0001F000-\U0001FAFF☀-➿️‍*_#`~|<>\[\]{}]")
 
 
@@ -215,9 +275,26 @@ def clean_for_tts(text: str) -> str:
 # ---------------------------------------------------------------------------
 # LLM turns
 # ---------------------------------------------------------------------------
+# Measured live: SYSTEM_PROMPT is ~491 tokens on Sarvam's tokenizer (+ chat-template overhead).
+SYSTEM_PROMPT_TOKENS = 505
+MAX_OUTPUT_TOKENS = 350
+
+
+def estimate_tokens(text: str) -> int:
+    """Conservative estimate (calibrated on live usage): ~3 chars/token for Latin JSON, ~1.4 for Indic script."""
+    ascii_chars = sum(1 for ch in text if ord(ch) < 128)
+    return math.ceil(ascii_chars / 3.0 + (len(text) - ascii_chars) / 1.4)
+
+
+def output_budget(user_msg: str) -> int:
+    """max_tokens so prompt + completion stays within the strict 1,000-token turn budget."""
+    room = TURN_TOKEN_BUDGET - SYSTEM_PROMPT_TOKENS - estimate_tokens(user_msg) - 10
+    return max(200, min(MAX_OUTPUT_TOKENS, room))
+
+
 async def llm_turn(text: str, summary: StateSummary, steps: list[Step]) -> dict[str, Any]:
     user_msg = prompts.build_user_message(summary.compact(), text)
-    raw, step, finish = await client.chat(prompts.SYSTEM_PROMPT, user_msg, max_tokens=350)
+    raw, step, finish = await client.chat(prompts.SYSTEM_PROMPT, user_msg, max_tokens=output_budget(user_msg))
     steps.append(step)
     if step.tokens > TURN_TOKEN_BUDGET:
         log.warning("turn used %d tokens (budget %d)", step.tokens, TURN_TOKEN_BUDGET)
@@ -227,6 +304,10 @@ async def llm_turn(text: str, summary: StateSummary, steps: list[Step]) -> dict[
         raise SarvamError("BAD_JSON", "Sarvam-105B returned an unreadable reply.", 502, MODEL_CHAT)
     return normalize_response(obj)
 
+
+# Token Factory vision: (model, reasoning_effort, max_tokens). Verified live: without
+# reasoning_effort="none" qwen38-27b spends the whole budget thinking and returns nothing.
+VISION_CHAIN = ((MODEL_VISION, "none", 450), (MODEL_VISION_FALLBACK, "low", 900))
 
 _DATA_URI = re.compile(r"^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$")
 
@@ -239,17 +320,17 @@ async def vision_turn(text: str, image: str, summary: StateSummary, steps: list[
     user_text = prompts.build_user_message(summary.compact(), text or prompts.DEFAULT_PHOTO_TEXT) + "\n" + prompts.VISION_HINT
     content = [{"type": "text", "text": user_text}, {"type": "image_url", "image_url": {"url": image}}]
     last: SarvamError | None = None
-    for model in (MODEL_VISION, MODEL_VISION_FALLBACK):
+    for model, effort, max_tokens in VISION_CHAIN:
         try:
             raw, step, finish = await client.chat(
-                prompts.SYSTEM_PROMPT, content, model=model, max_tokens=450, temperature=0.3,
-                json_mode=False, reasoning_off=True, timeout=40,
+                prompts.SYSTEM_PROMPT, content, model=model, max_tokens=max_tokens, temperature=0.3,
+                json_mode=True, reasoning_effort=effort, timeout=40,
             )
             steps.append(step)
             obj = parse_llm_json(raw)
             if obj is not None:
                 return normalize_response(obj)
-            log.warning("%s returned unparseable output (finish=%s)", model, finish)
+            log.warning("%s returned unparseable output (finish=%s): %r", model, finish, raw[:160])
             last = SarvamError("BAD_JSON", f"{model} returned an unreadable reply.", 502, model)
         except SarvamError as exc:
             if exc.code in ("NO_API_KEY", "AUTH", "QUOTA"):
@@ -275,7 +356,7 @@ async def api_health() -> dict[str, Any]:
             "tts": MODEL_TTS,
             "vision": [MODEL_VISION, MODEL_VISION_FALLBACK],
         },
-        "budget": {"maxTokensPerTurn": TURN_TOKEN_BUDGET, "maxOutputTokens": 350},
+        "budget": {"maxTokensPerTurn": TURN_TOKEN_BUDGET, "maxOutputTokens": MAX_OUTPUT_TOKENS},
     }
 
 
@@ -309,6 +390,10 @@ async def api_action(req: ActionRequest, request: Request) -> dict[str, Any]:
             log.warning("Prism router unavailable (%s); falling through to %s", exc.code, MODEL_CHAT)
         if result is None:
             result = await llm_turn(text, summary, steps)
+            intent_guards(result, text)
+
+    if not fast:
+        await enforce_language(result, summary.lang, steps)
 
     audio_b64: str | None = None
     audio_mime: str | None = None
@@ -333,13 +418,16 @@ async def api_generate_plan(req: PlanRequest, request: Request) -> dict[str, Any
     catalog_lines = [f"{c.id}:{c.muscle}:{c.pattern}:{c.metric}" for c in req.catalog]
     message = prompts.build_plan_message(req.profile.model_dump(), req.exercisesPerSession, catalog_lines)
     training_days = 7 - len(free)
-    max_tokens = min(2000, 240 + training_days * req.exercisesPerSession * 32)
+    # Not part of the per-turn budget (one call per setup); sized so a full week never truncates.
+    max_tokens = min(3000, 400 + training_days * req.exercisesPerSession * 60)
     raw, step, finish = await client.chat(prompts.PLAN_SYSTEM_PROMPT, message, max_tokens=max_tokens, temperature=0.4, timeout=60)
     obj = parse_llm_json(raw)
     if obj is None:
         log.warning("plan: unparseable output (finish=%s): %r", finish, raw[:160])
         raise SarvamError("BAD_JSON", "Sarvam-105B returned an unreadable plan.", 502, MODEL_CHAT)
     plan = normalize_plan(obj, catalog_ids, free, req.exercisesPerSession)
+    if not script_ok(plan["coachIntro"], req.profile.language):
+        plan["coachIntro"] = ""  # the client shows its own localized "plan ready" line instead
     if not plan["days"]:
         raise SarvamError("EMPTY_PLAN", "Sarvam-105B returned no usable training days.", 502, MODEL_CHAT)
     return {"plan": plan, "telemetry": telemetry([step], t0, False)}

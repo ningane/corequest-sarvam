@@ -90,6 +90,20 @@ export default function App() {
           stateSummary: buildStateSummary(s),
           audioEnabled: s.profile.audioEnabled,
         });
+        // Deterministic backstop: never lose an obvious set or meal the model skipped
+        // ("3x8 incline db 20kg", "200g paneer"). Questions are left alone.
+        if (!opts.imageBase64) {
+          const isQuestion = /\?|^\s*(what|how|why|when|which|should|can|kya|kaise|kyun|ela|enti|endhuku)\b/i.test(text);
+          const has = (type: string) => resp.actions.some((a) => a.type === type);
+          if (!isQuestion && !has("ASK_COACH")) {
+            const local = parseLocalCommand(text, s).actions;
+            const extra = [
+              ...(!has("LOG_SET") && !has("EDIT_LAST_SET") && !has("ADD_CUSTOM_EXERCISE") ? local.filter((x) => x.type === "LOG_SET") : []),
+              ...(!has("LOG_FOOD") ? local.filter((x) => x.type === "LOG_FOOD") : []),
+            ];
+            if (extra.length) resp.actions = [...resp.actions, ...extra];
+          }
+        }
         if (opts.extraSteps?.length) {
           resp.telemetry.steps = [...opts.extraSteps, ...(resp.telemetry.steps ?? [])];
           resp.telemetry.modelsUsed = [...opts.extraSteps.map((x) => x.model), ...resp.telemetry.modelsUsed];

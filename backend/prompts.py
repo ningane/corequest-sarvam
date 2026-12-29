@@ -11,57 +11,61 @@ from __future__ import annotations
 import json
 from typing import Any
 
-# ~380-token controller prompt for sarvam-105b-conversations (POST /v2/chat/completions).
+# Controller prompt for sarvam-105b-conversations (POST /v2/chat/completions).
+# Wire format = the spec's "compact JSON schema with short keys": short action names and
+# self-describing value keys (reps|secs|mins). schemas.py maps them back onto the full
+# action registry, so the frontend only ever sees canonical actions.
 SYSTEM_PROMPT = (
-    "You are CoreQuest, controller of a pixel gym RPG. Read S (state) and U (user). "
-    "Reply with ONE JSON object only:\n"
-    '{"coachReply":"","bossTaunt":"","actions":[],"spawnWidget":{"type":"NONE","data":{}}}\n'
-    "actions = only what U reports or asks, in order:\n"
-    "LOG_SET{exercise,category,muscleGroup,metric,sets,value,weightKg,rpe} value=reps/secs/mins per set\n"
-    "EDIT_LAST_SET{changed fields only}\n"
-    "LOG_FOOD{item,grams,estimatedProteinG,estimatedCalories}\n"
-    "SWAP_ACTIVE_EXERCISE{exercise:EX}\n"
-    "ADD_CUSTOM_EXERCISE{exercise:EX,saveToLibrary:true}\n"
-    "SET_SORENESS{readiness:cooked|mid|locked_in,soreMuscles}\n"
-    "TOGGLE_LOCATION_MODE{mode:gym|room}\n"
-    "UPDATE_SCHEDULE_AND_FOCUS{freeDays:0=Sun..6=Sat,priorityMuscles}\n"
-    "UPDATE_GOALS_AND_CONSTRAINTS{goals,sessionMinutes,constraints}\n"
-    "ACTIVATE_ZERO_ENERGY, UNDO, ASK_COACH: no fields\n"
-    "EX={englishName,category,muscleGroup,metric,targetSets,targetValue,targetWeightKg,starterAdvice,cues:{setup,move,avoid}}\n"
-    "category: strength|hypertrophy|cardio_burn|mobility_skill. metric: reps|seconds|minutes. "
-    "muscleGroup: chest|back|shoulders|arms|legs|glutes|core|full_body|cardio|mobility.\n"
-    "Rules: it/this = S.activeEx. Full English exercise names. tough=rpe 9, easy=rpe 6. "
-    "Busy gear or joint pain: swap to the same muscle and pattern on free gear (room = no equipment). "
-    "EX text in plain English, max 10 words each. Questions: ASK_COACH, answer in coachReply. "
-    "Widgets: PLATE_MATH{targetKg}, TIMED_HOLD{seconds,sets}, SCHEDULE_EDITOR, BATTLE_RECEIPT.\n"
-    "coachReply: max 2 short sentences in S.persona voice (gen_z hype slang, anime_sensei dramatic, science_bro calm science). "
-    "bossTaunt: max 8 words.\n"
-    "Write coachReply and bossTaunt in S.lang: hi-IN Hindi in Devanagari, te-IN Telugu script, en-IN English; "
-    "keep gym words in English. Never romanize Hindi or Telugu."
+    "You are CoreQuest, controller of a pixel gym RPG. Input: S (state JSON), U (user text), L (reply language).\n"
+    "Output ONLY one minified JSON object like:\n"
+    '{"coachReply":"..","bossTaunt":"..","actions":[{"type":"LOG","ex":"Goblet Squat","sets":3,"reps":10,"kg":16,"rpe":9,"muscle":"legs"}],"spawnWidget":{"type":"NONE","data":{}}}\n'
+    "actions: objects for only what U did or asked. Types and keys:\n"
+    "LOG ex,sets,reps|secs|mins,kg,rpe,muscle (sets U did)\n"
+    "EDIT changed kg|reps|secs|mins|sets|rpe (only when U corrects a log)\n"
+    "FOOD item,g,protein,kcal\n"
+    "SWAP x (gear busy, pain, or U asks; same muscle as S.activeEx; at most one)\n"
+    "ADD x (U asks to add a move)\n"
+    "SORE readiness(cooked|mid|locked_in),parts[] (pain, tight or sore body part)\n"
+    "MODE mode(gym|room) (home or no equipment = room)\n"
+    'SCHEDULE freeDays["Wed","Sun"],focus[muscles]\n'
+    "GOALS goals[],session(25|45|60),constraints[]\n"
+    "ZERO (tired or exhausted, wants an easy minimum day), UNDO, ASK (questions): no keys\n"
+    'x={"name","muscle","sets","reps|secs|mins","kg","tip","cues":["setup tip","move tip","avoid tip"]}, English only, max 10 words each.\n'
+    "ex/name = full English exercise name. rpe: rough=9, easy=6. "
+    'muscle: chest|back|shoulders|arms|legs|glutes|core|full_body|cardio|mobility. "it/this" = S.activeEx.\n'
+    "spawnWidget types: PLATE_MATH{targetKg}, TIMED_HOLD{seconds,sets}, SCHEDULE_EDITOR, BATTLE_RECEIPT.\n"
+    "coachReply: max 2 short sentences, under 25 words, in S.persona voice "
+    "(gen_z hype slang, anime_sensei dramatic, science_bro calm science). bossTaunt: max 8 words. Write both as L says."
 )
+
+# Per-turn language line (dynamic, so it lives in the user message and never breaks the prefix cache).
+LANGUAGE_LINES = {
+    "en-IN": "L=Reply in English only.",
+    "hi-IN": "L=Reply in Hindi written in Devanagari (हिंदी), gym words in English. No romanized Hindi.",
+    "te-IN": "L=Reply in Telugu written in Telugu script (తెలుగు), gym words in English. No romanized Telugu.",
+}
 
 # Appended (statically) to the user turn when a photo is attached (Token Factory vision).
 VISION_HINT = (
-    "IMG attached. Open gym equipment: SWAP_ACTIVE_EXERCISE to an exercise for S.activeEx's muscle using that equipment. "
-    "Food or a thali: LOG_FOOD with your best item, grams and protein/calorie estimates. Otherwise ASK_COACH."
+    "IMG attached. Free gym equipment: SWAP to an exercise for S.activeEx's muscle using that equipment. "
+    "Food or a thali: FOOD with item, g, protein and kcal estimates. Otherwise ASK."
 )
 
 DEFAULT_PHOTO_TEXT = "What should I do with this photo?"
 
 # Weekly split generator (POST /api/generate-plan). Picks only from the client's exercise catalog.
 PLAN_SYSTEM_PROMPT = (
-    "You design weekly gym splits for CoreQuest. Use ONLY exercise ids from catalog C. Reply with ONE JSON object:\n"
-    '{"title":"","coachIntro":"","days":[{"day":1,"title":"","exercises":[{"id":"","sets":3,"value":10,"kg":null}]}]}\n'
+    "You design weekly gym splits for CoreQuest. Use ONLY exercise ids from catalog C. Reply with ONE minified JSON object:\n"
+    '{"title":"","coachIntro":"","days":[{"day":"Mon","title":"","exercises":[{"id":"","sets":3,"value":10,"kg":null}]}]}\n'
     "Rules:\n"
-    "- One entry for every training day: each day 0=Sun..6=Sat that is NOT in P.freeDays. Exactly N exercises per day.\n"
+    "- One entry for every day in P.trainingDays (day = that 3-letter name). Exactly N exercises per day.\n"
     "- Heavy compounds first. value = reps, or seconds for holds, or minutes for cardio.\n"
     "- Blend both goals. lose_fat+get_stronger: 3x5-8 heavy compounds then an 8-10 min cardio finisher. "
     "build_muscle: 8-15 reps. stamina: 12-15 reps, short rests, cardio finisher. mobility_calisthenics: include timed holds.\n"
     "- Train P.priorityMuscles at least twice a week. joint_friendly: low-impact only. short_time: compounds only. "
     "desk_posture: add upper-back/rear-delt work.\n"
     "- kg = conservative starting load for P.experience (dumbbells per hand); null for bodyweight, holds and cardio.\n"
-    "- Vary exercises across days. title: max 6 words. coachIntro: 2 short sentences in P.language "
-    "(hi-IN Devanagari, te-IN Telugu script, gym words in English)."
+    "- Vary exercises across days. title: max 6 words, English. coachIntro: 2 short sentences written as L says."
 )
 
 # --- Sarvam Prism (sarvam-prism, POST /v2/systemone) fast-path router -------------------
@@ -148,9 +152,19 @@ def _compact(obj: Any) -> str:
 
 
 def build_user_message(summary: dict[str, Any], text: str) -> str:
-    """Dynamic per-turn context (~220 tokens): compact state summary + user text."""
-    return f"S={_compact(summary)}\nU={text}"
+    """Dynamic per-turn context (~220 tokens): compact state summary + user text + reply language."""
+    lang_line = LANGUAGE_LINES.get(str(summary.get("lang", "en-IN")), LANGUAGE_LINES["en-IN"])
+    return f"S={_compact(summary)}\nU={text}\n{lang_line}"
+
+
+DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
 
 
 def build_plan_message(profile: dict[str, Any], per_session: int, catalog: list[str]) -> str:
-    return f"P={_compact(profile)}\nN={per_session}\nC={'|'.join(catalog)}"
+    """Days go out as names, not numbers: the model mixes Sun=0 and Mon=0 conventions."""
+    free = {int(d) for d in profile.get("freeDays", [])}
+    p = {k: v for k, v in profile.items() if k != "freeDays"}
+    p["trainingDays"] = [DAY_NAMES[d] for d in (1, 2, 3, 4, 5, 6, 0) if d not in free]
+    p["freeDays"] = [DAY_NAMES[d] for d in sorted(free)]
+    lang_line = LANGUAGE_LINES.get(str(profile.get("language", "en-IN")), LANGUAGE_LINES["en-IN"])
+    return f"P={_compact(p)}\nN={per_session}\nC={'|'.join(catalog)}\n{lang_line}"

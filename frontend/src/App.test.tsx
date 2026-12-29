@@ -196,3 +196,27 @@ describe("CoreQuest app", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
+
+describe("AI + deterministic backstop", () => {
+  it("adds the meal the model skipped, but never invents logs for questions", async () => {
+    const reply = (actions: unknown[], coachReply: string) => ({
+      json: { coachReply, bossTaunt: null, actions, spawnWidget: { type: "NONE", data: {} }, audioBase64: null, telemetry: telemetry(["sarvam-prism", "sarvam-105b-conversations"]) },
+    });
+    let next: unknown[] = [{ type: "LOG_SET", exercise: "Incline Dumbbell Press", metric: "reps", sets: 3, value: 8, weightKg: 20, rpe: 9 }];
+    let nextReply = "logged it";
+    mockBackend({ "/api/action": () => reply(next, nextReply) });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    sendCommand("Did 3x8 incline db 20kg, last rep was rough, also ate 200g paneer");
+    await waitFor(() => expect(gameStore.getState().logs.meals.length).toBe(1));
+    expect(gameStore.getState().session.staminaPotionType).toBe("lean_stamina");
+    expect(gameStore.getState().logs.sets.filter((x) => x.exercise === "Incline Dumbbell Press" && x.weightKg === 20).length).toBe(1);
+
+    next = [{ type: "ASK_COACH" }];
+    nextReply = "3x10 is plenty for growth";
+    const before = gameStore.getState().logs.sets.length;
+    sendCommand("is 3x10 enough for growth?");
+    await waitFor(() => expect(gameStore.getState().ui.coachMessage).toBe("3x10 is plenty for growth"));
+    expect(gameStore.getState().logs.sets.length).toBe(before);
+  });
+});

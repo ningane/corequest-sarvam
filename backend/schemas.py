@@ -399,11 +399,171 @@ def _choice(v: Any, allowed: set[str]) -> str | None:
     return s if s in allowed else None
 
 
+def _split_top(body: str) -> list[str]:
+    """Splits on commas that are not inside quotes, [] or {}."""
+    parts: list[str] = []
+    depth = 0
+    quote = ""
+    cur: list[str] = []
+    for ch in body:
+        if quote:
+            cur.append(ch)
+            if ch == quote:
+                quote = ""
+            continue
+        if ch in "\"'":
+            quote = ch
+        elif ch in "[{":
+            depth += 1
+        elif ch in "]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append("".join(cur))
+            cur = []
+            continue
+        cur.append(ch)
+    if "".join(cur).strip():
+        parts.append("".join(cur))
+    return parts
+
+
+def _pseudo_value(v: str) -> Any:
+    v = v.strip()
+    if v.startswith("{") and v.endswith("}"):
+        return _pseudo_object(v[1:-1])
+    if v.startswith("[") and v.endswith("]"):
+        return [_pseudo_value(x) for x in _split_top(v[1:-1])]
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+        return v[1:-1]
+    if re.fullmatch(r"-?\d+(?:\.\d+)?", v):
+        return float(v) if "." in v else int(v)
+    if v.lower() in ("true", "false"):
+        return v.lower() == "true"
+    if v.lower() in ("null", "none"):
+        return None
+    return v
+
+
+def _pseudo_object(body: str) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for part in _split_top(body):
+        if ":" not in part:
+            continue
+        k, v = part.split(":", 1)
+        out[k.strip().strip("\"'")] = _pseudo_value(v)
+    return out
+
+
+def parse_pseudo_action(raw: str) -> dict[str, Any] | None:
+    """Accepts 'LOG_SET{exercise:Squat,sets:3}' (a model echoing a schema shorthand) as an action object."""
+    m = re.fullmatch(r"\s*([A-Za-z_]+)\s*\{(.*)\}\s*", raw or "", flags=re.DOTALL)
+    if not m:
+        m2 = re.fullmatch(r"\s*([A-Za-z_]+)\s*", raw or "")
+        return {"type": m2.group(1)} if m2 else None
+    body = m.group(2).strip()
+    if body.startswith("{") and body.endswith("}"):
+        try:
+            obj = json.loads(body)
+            if isinstance(obj, dict):
+                return {"type": m.group(1), **obj}
+        except json.JSONDecodeError:
+            pass
+    return {"type": m.group(1), **_pseudo_object(body)}
+
+
+# Short action names used on the LLM wire -> canonical action registry types.
+_TYPE_ALIASES = {
+    "LOG": "LOG_SET",
+    "EDIT": "EDIT_LAST_SET",
+    "FOOD": "LOG_FOOD",
+    "MEAL": "LOG_FOOD",
+    "SWAP": "SWAP_ACTIVE_EXERCISE",
+    "ADD": "ADD_CUSTOM_EXERCISE",
+    "SORE": "SET_SORENESS",
+    "SORENESS": "SET_SORENESS",
+    "MODE": "TOGGLE_LOCATION_MODE",
+    "SCHEDULE": "UPDATE_SCHEDULE_AND_FOCUS",
+    "GOALS": "UPDATE_GOALS_AND_CONSTRAINTS",
+    "ZERO": "ACTIVATE_ZERO_ENERGY",
+    "ZERO_ENERGY": "ACTIVATE_ZERO_ENERGY",
+    "ASK": "ASK_COACH",
+}
+_VALUE_KEYS = (("reps", "reps"), ("secs", "seconds"), ("seconds", "seconds"), ("mins", "minutes"), ("minutes", "minutes"))
+
+
+def _unit_metric(v: Any) -> str | None:
+    if not isinstance(v, str):
+        return None
+    t = v.strip().lower()
+    if re.search(r"\d\s*(s|sec|secs|second|seconds)\b", t):
+        return "seconds"
+    if re.search(r"\d\s*(m|min|mins|minute|minutes)\b", t):
+        return "minutes"
+    return None
+
+
+def _value_key(raw: dict[str, Any], value_field: str) -> dict[str, Any]:
+    """{"reps": 10} -> {"metric": "reps", value_field: 10} (metric implied by the key).
+
+    Ignores empty/zero placeholders ("reps": "" or 0 next to "secs": 45) and the literal
+    template key "reps|secs|mins": "45s" (unit read from the suffix).
+    """
+    out = dict(raw)
+    literal = next((k for k in out if "|" in k and "reps" in k), None)
+    if literal is not None:
+        v = out.pop(literal)
+        n = _num(v)
+        if n and n > 0 and not (_num(out.get(value_field)) or 0) > 0:
+            out[value_field] = n
+            out.setdefault("metric", _unit_metric(v) or "reps")
+    current = _num(out.get(value_field))
+    if current is not None and current > 0:
+        return out
+    for key, metric in _VALUE_KEYS:
+        n = _num(out.get(key)) if key in out else None
+        if n is not None and n > 0:
+            out[value_field] = out[key]
+            out["metric"] = metric if "metric" not in out or out.get("metric") in (None, "") else out["metric"]
+            break
+    for key, _ in _VALUE_KEYS:  # drop the remaining placeholders
+        if key != value_field:
+            out.pop(key, None)
+    return out
+
+
+# Compact LLM keys (spec: "compact JSON schema with short keys") -> canonical action fields.
+_ALIASES: dict[str, dict[str, str]] = {
+    "LOG_SET": {"ex": "exercise", "m": "metric", "s": "sets", "v": "value", "kg": "weightKg", "mg": "muscleGroup", "muscle": "muscleGroup", "cat": "category"},
+    "EDIT_LAST_SET": {"kg": "weightKg", "v": "value", "s": "sets"},
+    "LOG_FOOD": {"g": "grams", "p": "estimatedProteinG", "protein": "estimatedProteinG", "kcal": "estimatedCalories", "calories": "estimatedCalories"},
+    "SWAP_ACTIVE_EXERCISE": {"x": "exercise"},
+    "ADD_CUSTOM_EXERCISE": {"x": "exercise", "save": "saveToLibrary"},
+    "ACTIVATE_ZERO_ENERGY": {"mini": "miniQuestExercises"},
+    "TOGGLE_LOCATION_MODE": {"swapped": "swappedExercises"},
+    "SET_SORENESS": {"sore": "soreMuscles", "parts": "soreMuscles"},
+    "UPDATE_SCHEDULE_AND_FOCUS": {"focus": "priorityMuscles"},
+    "UPDATE_GOALS_AND_CONSTRAINTS": {"session": "sessionMinutes", "mins": "sessionMinutes", "today": "updatedTodayExercises"},
+}
+_EX_ALIASES = {
+    "mg": "muscleGroup", "muscle": "muscleGroup", "m": "metric", "s": "targetSets", "sets": "targetSets",
+    "v": "targetValue", "kg": "targetWeightKg", "tip": "starterAdvice", "cat": "category",
+}
+
+
+def _expand(raw: dict[str, Any], aliases: dict[str, str]) -> dict[str, Any]:
+    out = dict(raw)
+    for short, full in aliases.items():
+        if short in out and full not in out:
+            out[full] = out.pop(short)
+    return out
+
+
 def normalize_exercise(raw: Any) -> dict[str, Any] | None:
     if isinstance(raw, str):
         raw = {"englishName": raw}
     if not isinstance(raw, dict):
         return None
+    raw = _expand(_value_key(raw, "targetValue"), _EX_ALIASES)
     name = _str(raw.get("englishName") or raw.get("name") or raw.get("exercise"), 60)
     if not name:
         return None
@@ -431,19 +591,45 @@ def normalize_exercise(raw: Any) -> dict[str, Any] | None:
     if advice:
         ex["starterAdvice"] = advice
     cues = raw.get("cues")
+    parsed: dict[str, str] = {}
     if isinstance(cues, dict):
-        ex["cues"] = {k: _str(cues.get(k), 120) for k in ("setup", "move", "avoid")}
+        parsed = {k: _str(cues.get(k), 120) for k in ("setup", "move", "avoid")}
     elif isinstance(cues, list) and len(cues) >= 3:
-        ex["cues"] = {k: _str(c, 120) for k, c in zip(("setup", "move", "avoid"), cues)}
+        parsed = {k: _str(c, 120) for k, c in zip(("setup", "move", "avoid"), cues)}
+    # Drop schema placeholders echoed back ("setup", "move cue", ...): the client fills real cues.
+    parsed = {k: v for k, v in parsed.items() if len(v) > 3 and v.lower().rstrip(" .") not in (k, f"{k} cue", "<" + k + ">")}
+    if parsed:
+        ex["cues"] = parsed
     return ex
 
 
+_DAY_NAMES = {
+    "sun": 0, "sunday": 0, "mon": 1, "monday": 1, "tue": 2, "tues": 2, "tuesday": 2, "wed": 3, "wednesday": 3,
+    "thu": 4, "thur": 4, "thurs": 4, "thursday": 4, "fri": 5, "friday": 5, "sat": 6, "saturday": 6,
+}
+
+
+def _weekday(v: Any) -> int | None:
+    """Day name ("Wed") -> 3. Numbers are read as 0=Sun..6=Sat."""
+    if isinstance(v, str):
+        key = v.strip().lower().rstrip(".")
+        if key in _DAY_NAMES:
+            return _DAY_NAMES[key]
+    return _int(v, 0, 6)
+
+
 def normalize_action(raw: Any) -> dict[str, Any] | None:
+    if isinstance(raw, str):
+        raw = parse_pseudo_action(raw)
     if not isinstance(raw, dict):
         return None
-    t = _str(raw.get("type") or raw.get("action"), 40).upper()
+    t = _str(raw.get("type") or raw.get("action"), 40).upper().replace(" ", "_")
+    t = _TYPE_ALIASES.get(t, t)
     if t not in ACTION_TYPES:
         return None
+    if t in ("LOG_SET", "EDIT_LAST_SET"):
+        raw = _value_key(raw, "value")
+    raw = _expand(raw, _ALIASES.get(t, {}))
     a: dict[str, Any] = {"type": t}
     if t == "LOG_SET":
         name = _str(raw.get("exercise") or raw.get("englishName") or raw.get("name"), 60)
@@ -482,6 +668,13 @@ def normalize_action(raw: Any) -> dict[str, Any] | None:
         a["estimatedCalories"] = _float(raw.get("estimatedCalories", raw.get("calories")), 0, 5000) or 0
     elif t in ("SWAP_ACTIVE_EXERCISE", "ADD_CUSTOM_EXERCISE"):
         ex = normalize_exercise(raw.get("exercise"))
+        if not ex or (isinstance(raw.get("exercise"), str) and any(k in raw for k in ("ex", "name", "sets", "reps", "secs", "mins"))):
+            # Exercise fields written straight on the action: {"type":"ADD","ex":"L-Sit","sets":3,"secs":45}
+            flat = {k: v for k, v in raw.items() if k not in ("type", "action", "exercise", "saveToLibrary")}
+            if isinstance(raw.get("exercise"), str):
+                flat.setdefault("name", raw["exercise"])
+            flat_ex = normalize_exercise({"name": flat.pop("ex", None) or flat.get("name"), **flat})
+            ex = flat_ex or ex
         if not ex:
             return None
         a["exercise"] = ex
@@ -505,7 +698,7 @@ def normalize_action(raw: Any) -> dict[str, Any] | None:
             a["soreMuscles"] = _str_list(raw.get("soreMuscles"), 5)
     elif t == "UPDATE_SCHEDULE_AND_FOCUS":
         if "freeDays" in raw and isinstance(raw.get("freeDays"), list):
-            days = sorted({d for d in (_int(x, 0, 6) for x in raw["freeDays"]) if d is not None})
+            days = sorted({d for d in (_weekday(x) for x in raw["freeDays"]) if d is not None})
             a["freeDays"] = days[:6]
         if "priorityMuscles" in raw:
             a["priorityMuscles"] = _str_list(raw.get("priorityMuscles"), 4)
@@ -536,7 +729,10 @@ def normalize_widget(raw: Any) -> dict[str, Any]:
     t = _str(raw.get("type"), 30).upper()
     if t not in WIDGET_TYPES:
         return {"type": "NONE", "data": {}}
-    data = raw.get("data") if isinstance(raw.get("data"), dict) else {}
+    data = dict(raw.get("data")) if isinstance(raw.get("data"), dict) else {}
+    for k, v in raw.items():  # fields written beside "type" instead of inside "data"
+        if k not in ("type", "data"):
+            data.setdefault(k, v)
     out: dict[str, Any] = {}
     if t == "PLATE_MATH":
         kg = _float(data.get("targetKg", raw.get("targetKg")), 0, 500)
@@ -562,6 +758,16 @@ def normalize_response(obj: dict[str, Any]) -> dict[str, Any]:
     actions_raw = obj.get("actions")
     if isinstance(actions_raw, dict):
         actions_raw = [actions_raw]
+    # A stray top-level "x" (exercise object placed beside actions) belongs to the swap/add action.
+    stray = obj.get("x") if isinstance(obj.get("x"), dict) else None
+    if stray and isinstance(actions_raw, list):
+        for a in actions_raw:
+            if isinstance(a, dict) and _TYPE_ALIASES.get(str(a.get("type", "")).upper(), str(a.get("type", "")).upper()) in (
+                "SWAP_ACTIVE_EXERCISE",
+                "ADD_CUSTOM_EXERCISE",
+            ) and not isinstance(a.get("x") or a.get("exercise"), dict):
+                a["x"] = stray
+                break
     actions = [a for a in (normalize_action(x) for x in (actions_raw or [])[:MAX_ACTIONS]) if a]
     taunt = _str(obj.get("bossTaunt"), 120)
     return {
@@ -578,7 +784,7 @@ def normalize_plan(obj: dict[str, Any], catalog_ids: set[str], free_days: set[in
     for d in (obj.get("days") or [])[:7]:
         if not isinstance(d, dict):
             continue
-        day = _int(d.get("day"), 0, 6)
+        day = _weekday(d.get("day"))
         if day is None or day in free_days or day in seen_days:
             continue
         exercises: list[dict[str, Any]] = []

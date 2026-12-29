@@ -75,7 +75,7 @@ def api(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         ns.last_tts = {"text": text, "lang": lang}
         return "QUJD", "audio/mpeg", Step("bulbul:v4-flash", 300)
 
-    async def translate(text: str, target: str):
+    async def translate(text: str, target: str, source: str = "en-IN"):
         return ns.translate_fn(text, target), Step("mayura:v1", 200)
 
     async def transcribe(audio: bytes, filename: str, content_type: str, language_code: str):
@@ -160,7 +160,7 @@ def test_llm_path_sends_static_system_prompt_and_compact_state(api):
     assert [a["type"] for a in data["actions"]] == ["SET_SORENESS", "SWAP_ACTIVE_EXERCISE"]
     assert data["actions"][1]["exercise"]["targetSets"] == 3
     assert api.last_chat["system"] == prompts.SYSTEM_PROMPT
-    assert api.last_chat["max_tokens"] == 350
+    assert 200 <= api.last_chat["max_tokens"] <= 350
     assert api.last_chat["user"].startswith("S={")
     assert "\nU=bench is taken" in api.last_chat["user"]
     assert data["telemetry"]["modelsUsed"] == ["sarvam-prism", "sarvam-105b-conversations"]
@@ -211,7 +211,8 @@ def test_vision_falls_back_to_glm(api):
     assert r.status_code == 200
     assert data["actions"][0]["type"] == "LOG_FOOD"
     assert api.last_chat["model"] == "glm5.3-flash"
-    assert api.last_chat["reasoning_off"] is True
+    assert api.last_chat["reasoning_effort"] == "low"  # glm5.3-flash rejects "none"
+    assert api.last_chat["json_mode"] is True
     assert api.last_chat["user"][1]["image_url"]["url"] == img
 
 
@@ -298,7 +299,7 @@ def test_system_prompt_is_static():
     assert isinstance(prompts.SYSTEM_PROMPT, str)
     assert "{" in prompts.SYSTEM_PROMPT  # schema braces are literal, not format fields
     assert len(prompts.SYSTEM_PROMPT) < 2200
-    for banned in ("today", "date", "time"):
+    for banned in ("today", "date", "time"):  # no dynamic placeholders
         assert f"{{{banned}}}" not in prompts.SYSTEM_PROMPT
 
 
@@ -308,3 +309,55 @@ def test_placeholder_key_counts_as_missing():
     assert SarvamClient("your_sarvam_api_key_here").configured is False
     assert SarvamClient(' "sk_test_123" ').api_key == "sk_test_123"
     assert SarvamClient(None).configured is False
+
+
+def test_llm_wire_format_variants_seen_live():
+    """Shapes sarvam-105b-conversations actually produced during live evaluation."""
+    flat_add = normalize_action({"type": "ADD", "ex": "L-Sit", "sets": 3, "reps": "", "kg": "", "rpe": 7, "muscle": "core"})
+    assert flat_add["type"] == "ADD_CUSTOM_EXERCISE" and flat_add["exercise"]["englishName"] == "L-Sit"
+    zero_reps = normalize_action({"type": "ADD", "ex": "L-sit", "sets": 3, "reps": 0, "secs": 45, "kg": 0, "muscle": "core"})
+    assert zero_reps["exercise"]["metric"] == "seconds" and zero_reps["exercise"]["targetValue"] == 45
+    literal = normalize_action({"type": "ADD", "x": {"name": "L-sit", "sets": 3, "reps|secs|mins": "45s"}})
+    assert literal["exercise"]["metric"] == "seconds" and literal["exercise"]["targetValue"] == 45
+    string_swap = normalize_action({"type": "SWAP", "x": "Cable Chest Press"})
+    assert string_swap["exercise"]["englishName"] == "Cable Chest Press"
+    log = normalize_action({"type": "LOG", "ex": "Plank", "sets": 3, "reps": 0, "secs": 45})
+    assert log["metric"] == "seconds" and log["value"] == 45
+    resp = normalize_response({
+        "coachReply": "ok",
+        "actions": [{"type": "ADD", "ex": "L-sit", "sets": 3, "secs": 45}],
+        "spawnWidget": {"type": "TIMED_HOLD", "seconds": 45, "sets": 3},
+        "x": {"name": "L-sit", "muscle": "core", "sets": 3, "secs": 45, "cues": ["Brace core first", "Point toes forward", "Avoid shrugging up"]},
+    })
+    assert resp["spawnWidget"] == {"type": "TIMED_HOLD", "data": {"seconds": 45, "sets": 3}}
+    assert resp["actions"][0]["exercise"]["cues"]["move"] == "Point toes forward"
+    assert normalize_action("LOG_SET{exercise:Squat,sets:3,value:5}")["exercise"] == "Squat"
+
+
+def test_script_guard():
+    assert main.script_ok("Nice set, keep going!", "en-IN")
+    assert not main.script_ok("RPE 8 म्हणजे जवळजवळ", "en-IN")
+    assert main.script_ok("Bench ఖాళీ లేదా? cable fly చెయ్యి", "te-IN")
+    assert not main.script_ok("Cables tho chest workout super bro", "te-IN")
+    assert not main.script_ok("भाई cable fly करो", "te-IN")
+    assert main.script_ok("भाई, cable fly करो", "hi-IN")
+
+
+def test_language_guard_rewrites_wrong_script(api, monkeypatch):
+    api.chat_result = json.dumps({"coachReply": "RPE 8 म्हणजे तू जवळजवळ फेल", "bossTaunt": "हार मत मानो", "actions": [{"type": "ASK"}]})
+    api.translate_fn = lambda text, target: "RPE 8 means you are close to failure."
+    data = post_action(api, "What does RPE 8 mean?").json()
+    assert data["coachReply"] == "RPE 8 means you are close to failure."
+    assert data["bossTaunt"] is None
+    assert "mayura:v1" in data["telemetry"]["modelsUsed"]
+
+
+def test_intent_guard_drops_phantom_edits():
+    r = {"actions": [{"type": "EDIT_LAST_SET", "rpe": 9.0}, {"type": "LOG_SET", "exercise": "Incline Dumbbell Press", "sets": 3, "value": 8.0}]}
+    main.intent_guards(r, "Did 3x8 incline db 20kg, last rep was rough, also ate 200g paneer")
+    assert [a["type"] for a in r["actions"]] == ["LOG_SET"]
+    assert r["actions"][0]["rpe"] == 9.0
+    for text in ("wait that was 17.5kg not 20kg", "make that 30s", "17.5kg", "galat hai, 15kg tha"):
+        keep = {"actions": [{"type": "EDIT_LAST_SET", "weightKg": 17.5}]}
+        main.intent_guards(keep, text)
+        assert keep["actions"], text

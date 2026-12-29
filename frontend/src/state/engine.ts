@@ -232,6 +232,8 @@ export function applyLoadScaling(q: ExerciseQuest, session: AppState["session"])
 // ---------------------------------------------------------------------------
 // AI exercise -> quest card
 // ---------------------------------------------------------------------------
+const INDIC_SCRIPT = /[\u0900-\u097F\u0C00-\u0C7F]/;
+
 const GENERIC_CUES = {
   setup: "Set up stable and brace your core.",
   move: "Move with control through a full range.",
@@ -243,7 +245,9 @@ export function sanitizeAiExercise(raw: AiExercise | undefined, profile: UserPro
   let englishName = str(raw.englishName, 60) || str(raw.name, 60);
   if (!englishName) return null;
   if (englishName === englishName.toLowerCase()) englishName = titleCase(englishName);
-  const lib: LibraryExercise | null = findLibraryByName(englishName);
+  const lib: LibraryExercise | null = INDIC_SCRIPT.test(englishName) ? null : findLibraryByName(englishName);
+  // Library match: canonical name (stable Shorts link + Ghost Rival key) and curated copy.
+  if (lib) englishName = lib.englishName;
   const metric = normalizeMetric(raw.metric) ?? lib?.metric ?? "reps";
   const category = normalizeCategory(raw.category) ?? lib?.category ?? defaultCategory(metric);
   const muscleGroup = normalizeMuscle(raw.muscleGroup) ?? lib?.muscleGroup ?? (fallback ? normalizeMuscle(fallback.muscleGroup) : null) ?? (metric === "minutes" ? "cardio" : "full_body");
@@ -252,12 +256,19 @@ export function sanitizeAiExercise(raw: AiExercise | undefined, profile: UserPro
   const kg = metric === "reps" ? sanitizeKg(num(raw.targetWeightKg)) : undefined;
   const restRaw = num(raw.restSeconds);
   const cuesRaw = raw.cues && typeof raw.cues === "object" ? raw.cues : {};
-  const cues = {
-    setup: str(cuesRaw.setup, 120) || lib?.cues.setup || GENERIC_CUES.setup,
-    move: str(cuesRaw.move, 120) || lib?.cues.move || GENERIC_CUES.move,
-    avoid: str(cuesRaw.avoid, 120) || lib?.cues.avoid || GENERIC_CUES.avoid,
-  };
-  return {
+  const aiCues = { setup: str(cuesRaw.setup, 120), move: str(cuesRaw.move, 120), avoid: str(cuesRaw.avoid, 120) };
+  const aiAdvice = str(raw.starterAdvice, 200);
+  const aiIndic = [aiAdvice, aiCues.setup, aiCues.move, aiCues.avoid].some((x) => INDIC_SCRIPT.test(x));
+  const englishOr = (ai: string, fb: string) => (ai && !INDIC_SCRIPT.test(ai) ? ai : fb);
+  const cues = lib
+    ? { ...lib.cues }
+    : {
+        setup: englishOr(aiCues.setup, GENERIC_CUES.setup),
+        move: englishOr(aiCues.move, GENERIC_CUES.move),
+        avoid: englishOr(aiCues.avoid, GENERIC_CUES.avoid),
+      };
+  const starterAdvice = lib ? lib.advice : englishOr(aiAdvice, "Start light, keep 2 reps in the tank, and add weight next set if it flies.");
+  const quest: ExerciseQuest = {
     id: newId("q"),
     englishName,
     name: englishName,
@@ -270,13 +281,26 @@ export function sanitizeAiExercise(raw: AiExercise | undefined, profile: UserPro
     targetWeightKg: kg,
     planWeightKg: kg,
     restSeconds: restRaw !== undefined ? clampInt(restRaw, 15, 300) : restSecondsFor(category, profile.goals),
-    starterAdvice: str(raw.starterAdvice, 200) || lib?.advice || "Start light, keep 2 reps in the tank, and add weight next set if it flies.",
+    starterAdvice,
     cues,
     libraryId: lib?.id,
     equipment: lib ? [...lib.equipment] : undefined,
     jointFriendly: lib?.jointFriendly,
     perHand: lib?.perHand,
   };
+  // The model sometimes writes card copy straight in Hindi/Telugu: keep it as that language's
+  // localized copy (shown instantly, no Mayura call) while the base copy stays English.
+  const lang = profile.language;
+  if (aiIndic && !lib && (lang === "hi-IN" || lang === "te-IN")) {
+    quest.localized = {
+      [lang]: {
+        displayName: englishName,
+        starterAdvice: aiAdvice || starterAdvice,
+        cues: { setup: aiCues.setup || cues.setup, move: aiCues.move || cues.move, avoid: aiCues.avoid || cues.avoid },
+      },
+    };
+  }
+  return quest;
 }
 
 function aiExerciseFromLibrary(lib: LibraryExercise, profile: UserProfile, like?: ExerciseQuest): AiExercise {
@@ -528,6 +552,7 @@ function swapActiveOp(d: AppState, a: Extract<AiAction, { type: "SWAP_ACTIVE_EXE
   const old = idx >= 0 ? list[idx] : undefined;
   const ex = sanitizeAiExercise(a.exercise, d.profile, old);
   if (!ex) return null;
+  if (old && ghostKey(ex.englishName) === ghostKey(old.englishName)) return null; // already on it
   const placed = placeQuest(d, ex, d.session.locationMode, old);
   if (old && idx >= 0) {
     list[idx] = { ...placed, id: old.id, completedSets: Math.min(old.completedSets, placed.targetSets) };
@@ -800,6 +825,9 @@ export function applyActionResponse(state: AppState, resp: ActionResponse, now: 
   else if (w?.type === "AURA_TIMER") {
     restartTimer = !d.ui.restTimerEndTs;
     d.ui.activeWidget = w;
+  } else if (w?.type === "TIMED_HOLD" && c.pendingWidget?.type === "TIMED_HOLD") {
+    // The hold this turn just added is more specific (exercise name + quest id) than the AI's widget.
+    d.ui.activeWidget = { type: "TIMED_HOLD", data: { ...w.data, ...c.pendingWidget.data } };
   } else if (w) d.ui.activeWidget = w;
   else if (c.defeatedNow || (!wasAllDone && allQuestsDone(d))) d.ui.activeWidget = { type: "BATTLE_RECEIPT", data: {} };
   else if (c.pendingWidget) d.ui.activeWidget = c.pendingWidget;
