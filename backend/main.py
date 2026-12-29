@@ -263,6 +263,38 @@ def intent_guards(result: dict[str, Any], text: str) -> None:
     result["actions"] = [a for a in acts if a.get("type") != "EDIT_LAST_SET"]
 
 
+_FOOD_WORDS = re.compile(
+    r"\b(paneer|panir|roti|rotis|chapati|chapatis|phulka|dal|daal|pappu|rice|chawal|annam|eggs?|anda|ande|guddu|gudlu|"
+    r"chicken|kodi|whey|protein shake|scoop|curd|dahi|perugu|yogh?urt|milk|doodh|paalu|oats|banana|kela|apple|idli|idly|"
+    r"dosa|upma|poha|biryani|biriyani|samosa|soya|tofu|fish|machli|chepa|mutton|sprouts|bread|toast|peanut butter|almonds?|"
+    r"badam|rajma|chana|chole)\b|पनीर|रोटी|दाल|चावल|अंडा|दही|दूध|పనీర్|పప్పు|అన్నం|గుడ్డు|పెరుగు|పాలు|చపాతీ",
+    re.IGNORECASE,
+)
+_SET_PATTERN = re.compile(r"\d+\s*[x×*]\s*\d+")
+_CLAUSE_SPLIT = re.compile(r",|;|\band also\b|\balso\b|\band\b|\baur\b|\bmariyu\b|\+|और|మరియు", re.IGNORECASE)
+_EAT_PREFIX = re.compile(r"^\s*(i\s+)?(just\s+)?(ate|had|eaten|finished|khaya|khaaya|kha liya|tinna|tinnanu|tinnaanu)\s+", re.IGNORECASE)
+_EAT_SUFFIX = re.compile(r"\s+(ate|had|khaya|khaaya|kha liya|khaya hai|tinna|tinnanu|tinnaanu|tinnanu bro)\s*$", re.IGNORECASE)
+
+
+def food_backstop(result: dict[str, Any], text: str) -> None:
+    """If U clearly mentions a meal ("also ate 200g paneer") but the model logged none, add it.
+    Macros are left at 0 on purpose: the client's deterministic nutrition table computes them."""
+    acts = result.get("actions") or []
+    if any(a.get("type") == "LOG_FOOD" for a in acts) or "?" in text:
+        return
+    for clause in _CLAUSE_SPLIT.split(text):
+        c = clause.strip()
+        if not c or _SET_PATTERN.search(c) or not _FOOD_WORDS.search(c):
+            continue
+        item = _EAT_SUFFIX.sub("", _EAT_PREFIX.sub("", c)).strip(" .!")[:80]
+        grams = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams|ml)\b", item, re.IGNORECASE)
+        food: dict[str, Any] = {"type": "LOG_FOOD", "item": item, "estimatedProteinG": 0, "estimatedCalories": 0}
+        if grams:
+            food["grams"] = float(grams.group(1))
+        acts.append(food)
+    result["actions"] = acts
+
+
 _TTS_STRIP = re.compile(r"[\U0001F000-\U0001FAFF☀-➿️‍*_#`~|<>\[\]{}]")
 
 
@@ -348,6 +380,7 @@ async def api_health() -> dict[str, Any]:
     return {
         "ok": True,
         "keyConfigured": client.configured,
+        "version": (os.getenv("VERCEL_GIT_COMMIT_SHA") or "local")[:7],
         "models": {
             "router": MODEL_PRISM,
             "chat": MODEL_CHAT,
@@ -391,6 +424,7 @@ async def api_action(req: ActionRequest, request: Request) -> dict[str, Any]:
         if result is None:
             result = await llm_turn(text, summary, steps)
             intent_guards(result, text)
+            food_backstop(result, text)
 
     if not fast:
         await enforce_language(result, summary.lang, steps)

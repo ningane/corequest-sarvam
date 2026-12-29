@@ -361,3 +361,21 @@ def test_intent_guard_drops_phantom_edits():
         keep = {"actions": [{"type": "EDIT_LAST_SET", "weightKg": 17.5}]}
         main.intent_guards(keep, text)
         assert keep["actions"], text
+
+
+def test_food_backstop_adds_missed_meals_only():
+    r = {"actions": [{"type": "LOG_SET", "exercise": "Incline Dumbbell Press", "sets": 3, "value": 8.0}]}
+    main.food_backstop(r, "Did 3x8 incline db 20kg, last rep was rough, also ate 200g paneer")
+    assert r["actions"][-1] == {"type": "LOG_FOOD", "item": "200g paneer", "estimatedProteinG": 0, "estimatedCalories": 0, "grams": 200.0}
+    keep = {"actions": [{"type": "LOG_FOOD", "item": "paneer"}]}
+    main.food_backstop(keep, "ate 200g paneer and 2 rotis")
+    assert len(keep["actions"]) == 1
+    q = {"actions": []}
+    main.food_backstop(q, "is paneer good protein?")
+    assert q["actions"] == []
+    s = {"actions": []}
+    main.food_backstop(s, "3x10 goblet squat 16kg")
+    assert s["actions"] == []
+    h = {"actions": []}
+    main.food_backstop(h, "2 roti aur dal khaya")
+    assert [a["item"] for a in h["actions"]] == ["2 roti", "dal"]
