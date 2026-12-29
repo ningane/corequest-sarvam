@@ -508,7 +508,8 @@ async def api_transcribe(request: Request, file: UploadFile = File(...), lang: s
     return {"transcript": transcript, "languageCode": detected, "telemetry": telemetry([step], t0, False)}
 
 
-# Optional single-service deploy: serve the built SPA from the same origin.
+# Optional single-service deploy (Docker/Render): serve the built SPA from the same origin.
+# On Vercel the "frontend" service serves the SPA, so the mount is skipped there.
 _dist = Path(os.getenv("FRONTEND_DIST", str(BASE_DIR.parent / "frontend" / "dist")))
-if _dist.is_dir() and (_dist / "index.html").is_file():
+if not os.getenv("VERCEL") and _dist.is_dir() and (_dist / "index.html").is_file():
     app.mount("/", StaticFiles(directory=_dist, html=True), name="spa")

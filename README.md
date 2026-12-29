@@ -129,21 +129,30 @@ cd ..\backend
 
 ---
 
-## Deploy (HTTPS live link)
+## Deploy (HTTPS live link) on Vercel
 
-**Option A: one service on Render (recommended).** The repo includes a `Dockerfile` and a `render.yaml` blueprint. FastAPI serves the API and the built SPA from one HTTPS origin, so no CORS is needed and mic and camera permissions work.
-1. Push this repo to GitHub.
-2. On Render, choose **New → Blueprint**, pick the repo, and paste `SARVAM_API_KEY` when prompted.
-3. Open the `https://…onrender.com` URL. No login is required.
+The repo ships a `vercel.json` that uses **Vercel Services**, so one project serves both halves from one HTTPS origin. No CORS is needed, and the browser allows the mic and camera.
 
-**Option B: Vercel frontend + Render/Railway backend.**
-- **Frontend (Vercel):** set the root directory to `frontend` and the build to `npm run build`. Add the environment variable `VITE_API_BASE=https://<your-backend-host>`.
-- **Backend:** run `uvicorn main:app --host 0.0.0.0 --port $PORT` with `SARVAM_API_KEY` and `ALLOWED_ORIGINS=https://<your-vercel-app>.vercel.app` set.
+| Service | Root | What Vercel builds |
+|---|---|---|
+| `frontend` | `frontend/` | Vite: `npm run build` → static SPA on the CDN |
+| `backend` | `backend/` | FastAPI (`main:app`): one Python 3.12 function serving `/api/*` |
 
-**Optional backend env vars:**
-- `RATE_LIMIT_PER_MIN`: per-IP limit that protects your credits on a public demo. Default 60.
+Rewrites send `/api/*` to the backend (paths arrive unchanged, e.g. `/api/action`) and everything else to the frontend. Functions run in **Mumbai (`bom1`)**, next to Sarvam's API.
+
+1. Sign in at https://vercel.com with GitHub, then choose **Add New… → Project → Import** `corequest-sarvam`.
+2. Leave **Root Directory** at the repo root. Vercel reads `vercel.json` and lists the two services.
+3. Under **Environment Variables**, add `SARVAM_API_KEY` with your key, then click **Deploy**.
+4. Open the `https://<project>.vercel.app` URL. No login is required.
+5. Run the live smoke test against it: `backend\.venv\Scripts\python backend\smoke_test.py https://<project>.vercel.app`
+
+Every push to `main` redeploys automatically.
+
+**Optional env vars:**
+- `RATE_LIMIT_PER_MIN`: per-IP limit that protects your credits. Default 60.
 - `BULBUL_SPEAKER`: default `shubh_enhi_ads`.
-- `FRONTEND_DIST`: serve a built SPA from a custom path.
+
+**Alternative (not test-built here): one Docker service on Render.** `Dockerfile` + `render.yaml` build the SPA and serve it from FastAPI. Use **New → Blueprint** on Render and set `SARVAM_API_KEY`.
 
 ---
 
@@ -168,8 +177,9 @@ The AI never mutates state directly. It returns typed actions (`LOG_SET`, `EDIT_
 corequest-sarvam/
 ├── backend/            FastAPI: main.py · sarvam_client.py · prompts.py · schemas.py · smoke_test.py · tests/
 ├── frontend/src/       App.tsx · api.ts · i18n.ts · translation.ts · media.ts · audio.ts · components/ · state/
-├── Dockerfile          single-service build (SPA + API)
-└── render.yaml         Render blueprint
+├── vercel.json         Vercel Services: Vite frontend + FastAPI backend (bom1)
+├── Dockerfile          alternative single-service build (SPA + API)
+└── render.yaml         alternative Render blueprint
 ```
 
 ---
