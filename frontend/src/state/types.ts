@@ -206,6 +206,8 @@ export interface AppState {
     momentumGainedToday: number;
     combo: { count: number; lastTs: number };
     todayExercises: ExerciseQuest[];
+    /** CoreQuest addition: exercises swapped away today; never offered again until tomorrow. */
+    swappedOut?: string[];
   };
   boss: {
     id: BossId;

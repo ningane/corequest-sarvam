@@ -3,7 +3,7 @@
 // every deterministic RPG mechanic stays playable. Output has the exact same
 // shape as POST /api/action, so one reducer handles both paths.
 import { findLibraryBySlang, gymAlternativeFor, LIB_BY_ID } from "./exerciseLibrary";
-import { localResponse } from "./engine";
+import { excludedLibraryIds, localResponse } from "./engine";
 import { mentionsSwap, NEGATED, swapRequestTarget } from "./intent";
 import { msg } from "./messages";
 import { estimateMeal } from "./nutrition";
@@ -177,7 +177,7 @@ export function parseLocalCommand(text: string, state: AppState): ActionResponse
     const lib = gymAlternativeFor(target, {
       room,
       jointFriendly: !!sore || state.profile.constraints.includes("joint_friendly"),
-      excludeIds: list.map((q) => q.libraryId).filter((id): id is string => !!id),
+      excludeIds: excludedLibraryIds(state),
     });
     if (lib) {
       const q = questFromLibrary(lib, state.profile, { sets: target.targetSets });

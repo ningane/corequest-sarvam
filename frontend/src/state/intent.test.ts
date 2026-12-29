@@ -90,6 +90,19 @@ describe("engine swap contract", () => {
     expect(r.state.session.activeExerciseIndex).toBe(1);
   });
 
+  it("never offers back an exercise you swapped away today", () => {
+    const first = run(seed(), [{ type: "SWAP_ACTIVE_EXERCISE", exercise: { englishName: "Low-to-High Cable Fly", muscleGroup: "chest" } }]).state;
+    expect(first.session.todayExercises[1].englishName).toBe("Low-to-High Cable Fly");
+    // the model offers the original back; so does the library fallback unless it remembers
+    const back = run(first, [{ type: "SWAP_ACTIVE_EXERCISE", exercise: { englishName: "Incline Dumbbell Press", muscleGroup: "chest" } }]).state;
+    const q = back.session.todayExercises[1];
+    expect(q.muscleGroup).toBe("chest");
+    expect(["Incline Dumbbell Press", "Low-to-High Cable Fly"]).not.toContain(q.englishName);
+    expect(back.session.swappedOut).toEqual(["Incline Dumbbell Press", "Low-to-High Cable Fly"]);
+    const offline = applyActionResponse(back, parseLocalCommand("I can't do this one either", back), NOW).state.session.todayExercises[1];
+    expect(["Incline Dumbbell Press", "Low-to-High Cable Fly", q.englishName]).not.toContain(offline.englishName);
+  });
+
   it("keeps the exercise when a photo shows the gear it already uses", () => {
     const r = run(seed(), [{ type: "SWAP_ACTIVE_EXERCISE", keepIfSame: true, exercise: { englishName: "Incline Dumbbell Press" } }]);
     expect(r.state.session.todayExercises[1].englishName).toBe("Incline Dumbbell Press");

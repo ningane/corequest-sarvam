@@ -549,6 +549,13 @@ function placeQuest(d: AppState, quest: ExerciseQuest, mode: LocationMode, origi
   return withVars;
 }
 
+/** Library ids a swap must not land on: today's exercises and anything swapped away today. */
+export function excludedLibraryIds(state: AppState): string[] {
+  const ids = state.session.todayExercises.map((q) => q.libraryId);
+  for (const name of state.session.swappedOut ?? []) ids.push(findLibraryByName(name)?.id);
+  return ids.filter((id): id is string => !!id);
+}
+
 function swapActiveOp(d: AppState, a: Extract<AiAction, { type: "SWAP_ACTIVE_EXERCISE" }>, c: TurnCtx): string | null {
   const list = d.session.todayExercises;
   const activeIdx = d.session.activeExerciseIndex;
@@ -568,14 +575,16 @@ function swapActiveOp(d: AppState, a: Extract<AiAction, { type: "SWAP_ACTIVE_EXE
     const same = !!pick && ghostKey(pick.englishName) === ghostKey(old.englishName);
     if (same && a.keepIfSame) return null; // a photo of the gear this exercise already uses
     const wrongMuscle = !!pick && !NON_MUSCLE.includes(old.muscleGroup) && pick.muscleGroup !== old.muscleGroup;
-    const repeat = !!pick && list.some((q, i) => i !== idx && ghostKey(q.englishName) === ghostKey(pick.englishName));
+    const gone = (d.session.swappedOut ?? []).map(ghostKey); // "I can't do X" earlier today
+    const repeat =
+      !!pick && (gone.includes(ghostKey(pick.englishName)) || list.some((q, i) => i !== idx && ghostKey(q.englishName) === ghostKey(pick.englishName)));
     if (!pick || same || wrongMuscle || repeat) {
       const joint = d.profile.constraints.includes("joint_friendly") || d.session.soreMuscles.length > 0 || !!a.jointFriendly;
       const lib = gymAlternativeFor(old, {
         room: d.session.locationMode === "room",
         jointFriendly: joint,
         noJumping: joint || d.profile.constraints.includes("no_jumping"),
-        excludeIds: list.map((q) => q.libraryId).filter((id): id is string => !!id),
+        excludeIds: excludedLibraryIds(d),
       });
       const fixed = lib ? sanitizeAiExercise(aiExerciseFromLibrary(lib, d.profile, old), d.profile, old) : null;
       if (!fixed) {
@@ -590,6 +599,7 @@ function swapActiveOp(d: AppState, a: Extract<AiAction, { type: "SWAP_ACTIVE_EXE
   const placed = placeQuest(d, ex, d.session.locationMode, old);
   if (old && idx >= 0) {
     list[idx] = { ...placed, id: old.id, completedSets: Math.min(old.completedSets, placed.targetSets) };
+    d.session.swappedOut = [...(d.session.swappedOut ?? []), old.englishName].slice(-20);
     // Stay on the exercise in progress when a later one is swapped.
     const cur = list[activeIdx];
     if (idx === activeIdx || !cur || cur.completedSets >= cur.targetSets) d.session.activeExerciseIndex = idx;
