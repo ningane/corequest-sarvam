@@ -14,6 +14,11 @@ interface Pop {
   dx: number;
 }
 
+/** Web Animations API restarts cleanly on every hit; skipped where unsupported. */
+function animateEl(el: Element | null, frames: Keyframe[], duration: number, easing: string): void {
+  if (el && typeof el.animate === "function") el.animate(frames, { duration, easing });
+}
+
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
 
 const HIT_FRAMES: Keyframe[] = [
@@ -64,10 +69,10 @@ export default function BossArena({ state }: { state: AppState }) {
           if (e.burn) addPop("BURN!", "text-neon-orange", "text-base");
           if (e.tag === "SUPER_EFFECTIVE") addPop("2x WEAK!", "text-neon-lime", "text-sm");
           if (e.tag === "ARMOR_RESIST") addPop("0.5x RESIST", "text-arcade-dim", "text-sm");
-          if (motion) spriteRef.current?.animate(HIT_FRAMES, { duration: 420, easing: "steps(6)" });
+          if (motion) animateEl(spriteRef.current, HIT_FRAMES, 420, "steps(6)");
           if (e.crit) {
             setCritKey((k) => k + 1);
-            if (motion) arenaRef.current?.animate(SHAKE_FRAMES, { duration: 500, easing: "steps(8)" });
+            if (motion) animateEl(arenaRef.current, SHAKE_FRAMES, 500, "steps(8)");
           }
           if (soundRef.current) beep(e.crit ? "crit" : "hit");
           break;

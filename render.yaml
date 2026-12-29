@@ -1,0 +1,18 @@
+# Render Blueprint: New > Blueprint > pick this repo. Render builds the Dockerfile
+# and serves the app over HTTPS. Set SARVAM_API_KEY in the dashboard when asked.
+services:
+  - type: web
+    name: corequest
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      - key: SARVAM_API_KEY
+        sync: false
+      - key: RATE_LIMIT_PER_MIN
+        value: "30"
+      # Same-origin deploy needs no CORS. If you host the frontend elsewhere
+      # (e.g. Vercel), list its https:// origin here.
+      - key: ALLOWED_ORIGINS
+        value: ""

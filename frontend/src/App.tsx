@@ -10,6 +10,7 @@ import SetupModal from "./components/SetupModal";
 import TopBar, { type AiStatus } from "./components/TopBar";
 import WidgetSlot from "./components/WidgetSlot";
 import { t } from "./i18n";
+import { compressImage, MediaUnsupportedError, useRecorder } from "./media";
 import { parseLocalCommand } from "./state/localParser";
 import { exercisesPerSession, generateOfflinePlan, planCatalog, planFromAi } from "./state/planner";
 import { gameStore, useGameState } from "./state/store";
@@ -119,6 +120,64 @@ export default function App() {
     [runLocal],
   );
 
+  // Optional mic: Saaras v4 (codemix + gym keyterms) -> transcript -> same /api/action turn.
+  const recorder = useRecorder((audio) => {
+    if (!audio) return;
+    const l = gameStore.getState().profile.language;
+    setBusy("transcribing");
+    api
+      .transcribe(audio, l)
+      .then(async (res) => {
+        setBusy("idle");
+        const text = res.transcript.trim();
+        if (!text) {
+          setNotice({ kind: "warn", text: "🎤 …" });
+          return;
+        }
+        setNotice({ kind: "info", text: `🎤 “${text}”` });
+        await send(text, { extraSteps: res.telemetry?.steps ?? [{ model: "saaras:v4", ms: res.telemetry?.latencyMs ?? 0 }] });
+      })
+      .catch((e: unknown) => {
+        setBusy("idle");
+        setNotice({ kind: "error", text: t(l, "status.aiError", { reason: e instanceof ApiError ? e.code : "ERROR" }) });
+      });
+  });
+
+  const onMicToggle = async () => {
+    const l = gameStore.getState().profile.language;
+    if (recorder.recording) {
+      recorder.stop();
+      return;
+    }
+    if (statusRef.current !== "online") {
+      setNotice({ kind: "warn", text: t(l, "status.needOnline") });
+      return;
+    }
+    try {
+      await recorder.start();
+      setNotice(null);
+    } catch (e) {
+      setNotice({ kind: "error", text: t(l, e instanceof MediaUnsupportedError ? "status.micUnsupported" : "status.micDenied") });
+    }
+  };
+
+  // Optional camera: compress to a <=512px JPEG data URI, then a vision turn (qwen38-27b -> glm5.3-flash).
+  const onPhoto = async (file: File) => {
+    const l = gameStore.getState().profile.language;
+    if (statusRef.current !== "online") {
+      setNotice({ kind: "warn", text: t(l, "status.needOnline") });
+      return;
+    }
+    try {
+      setBusy("scanning");
+      const dataUri = await compressImage(file, 512, 0.8);
+      await send(t("en-IN", "cmd.photoPrompt"), { imageBase64: dataUri });
+    } catch {
+      setBusy("idle");
+      setNotice({ kind: "error", text: t(l, "status.photoFailed") });
+    }
+  };
+
   const onChip = (chip: Chip) => {
     const s = gameStore.getState();
     const active = s.session.todayExercises[s.session.activeExerciseIndex];
@@ -191,13 +250,13 @@ export default function App() {
               state={state}
               status={status}
               busy={busy}
-              recordingSeconds={null}
+              recordingSeconds={recorder.seconds}
               notice={notice}
               canUndo={gameStore.canUndo()}
               onSend={(text) => void send(text)}
               onChip={onChip}
-              onPhoto={() => setNotice({ kind: "warn", text: t(lang, "status.needOnline") })}
-              onMicToggle={() => setNotice({ kind: "warn", text: t(lang, "status.needOnline") })}
+              onPhoto={(f) => void onPhoto(f)}
+              onMicToggle={() => void onMicToggle()}
               onUndo={() => gameStore.undo()}
               onDismissNotice={() => setNotice(null)}
             />

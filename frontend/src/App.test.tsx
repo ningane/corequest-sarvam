@@ -1,0 +1,198 @@
+// @vitest-environment jsdom
+// Full-app integration tests: real components + store, with the backend mocked
+// at the fetch layer (so the frontend <-> API contract is exercised end to end).
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import App from "./App";
+import { gameStore } from "./state/store";
+
+type Route = (body: Record<string, unknown> | null) => { status?: number; json: unknown };
+
+function mockBackend(routes: Record<string, Route>, keyConfigured = true) {
+  const fn = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/api/health")) return new Response(JSON.stringify({ ok: true, keyConfigured }), { status: 200 });
+    for (const [path, route] of Object.entries(routes)) {
+      if (url.endsWith(path)) {
+        const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+        const out = route(body);
+        return new Response(JSON.stringify(out.json), { status: out.status ?? 200 });
+      }
+    }
+    return new Response(JSON.stringify({ detail: "not found" }), { status: 404 });
+  });
+  globalThis.fetch = fn as unknown as typeof fetch;
+  return fn;
+}
+
+const telemetry = (models: string[], fast = false) => ({
+  modelsUsed: models,
+  latencyMs: 480,
+  totalTokens: fast ? 160 : 770,
+  llmTokens: fast ? 0 : 610,
+  fastPathUsed: fast,
+  steps: models.map((m) => ({ model: m, ms: m === "sarvam-prism" ? 44 : 410, tokens: m === "sarvam-prism" ? 160 : 610 })),
+});
+
+function sendCommand(text: string) {
+  fireEvent.change(screen.getByLabelText(/Type in English/), { target: { value: text } });
+  fireEvent.click(screen.getByRole("button", { name: "SEND" }));
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  gameStore.resetDemo();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+describe("CoreQuest app", () => {
+  it("opens straight into the seeded boss fight and stays playable offline", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("Failed to fetch");
+    }) as unknown as typeof fetch;
+    render(<App />);
+    expect(screen.getByText("BURNOUT GOLEM")).toBeTruthy();
+    expect(screen.getByText("QUEST 2/4")).toBeTruthy();
+    await waitFor(() => expect(screen.getByLabelText(/Backend offline/)).toBeTruthy());
+
+    sendCommand("3x8 incline db 20kg tough");
+    await waitFor(() => expect(screen.getByText(/CRIT! 3×8 @ 20kg/)).toBeTruthy());
+    expect(screen.getByText(/Local engine · 0 tokens/)).toBeTruthy();
+    const hpAfter = gameStore.getState().boss.currentHp;
+
+    fireEvent.click(screen.getByRole("button", { name: /Undo/ }));
+    expect(gameStore.getState().boss.currentHp).toBeGreaterThan(hpAfter);
+  });
+
+  it("Sim: Miss 2 Days decays momentum and Zero-Energy raises the shield", async () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("offline");
+    }) as unknown as typeof fetch;
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "Sim: Miss 2 Days" }));
+    expect(gameStore.getState().momentum.score).toBe(60);
+    fireEvent.click(screen.getByRole("button", { name: "Zero-Energy" }));
+    expect(gameStore.getState().boss.freezeShieldActive).toBe(true);
+    expect(screen.getByText(/FREEZE SHIELD · blocks 2 missed day/)).toBeTruthy();
+  });
+
+  it("routes through /api/action and renders the Prism fast-path Plate Math widget + telemetry", async () => {
+    const fetchMock = mockBackend({
+      "/api/action": () => ({
+        json: {
+          coachReply: "Plate math ready.",
+          bossTaunt: null,
+          actions: [],
+          spawnWidget: { type: "PLATE_MATH", data: { targetKg: 65, barKg: 20 } },
+          audioBase64: null,
+          telemetry: telemetry(["sarvam-prism"], true),
+        },
+      }),
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    sendCommand("how do I load 65kg?");
+    await waitFor(() => expect(screen.getByText(/PLATE MATH/)).toBeTruthy());
+    expect(screen.getByText("20 + 2.5 kg")).toBeTruthy();
+    expect(screen.getByText(/Prism 44ms/)).toBeTruthy();
+    expect(screen.getByText(/fast path · 0 LLM tokens/)).toBeTruthy();
+
+    const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/api/action"))!;
+    const body = JSON.parse(String(call[1]!.body));
+    expect(body.text).toBe("how do I load 65kg?");
+    expect(body.stateSummary).toMatchObject({ lang: "en-IN", persona: "gen_z", activeEx: { name: "Incline Dumbbell Press", metric: "reps" } });
+    expect(body.audioEnabled).toBe(false);
+  });
+
+  it("applies a multi-action Sarvam-105B turn in one undoable step", async () => {
+    mockBackend({
+      "/api/action": () => ({
+        json: {
+          coachReply: "PR CRIT and protein loaded. Cooking!",
+          bossTaunt: "Lucky rep!",
+          actions: [
+            { type: "LOG_SET", exercise: "Incline Dumbbell Press", category: "hypertrophy", muscleGroup: "chest", metric: "reps", sets: 3, value: 8, weightKg: 20, rpe: 9 },
+            { type: "LOG_FOOD", item: "200g paneer", grams: 200, estimatedProteinG: 36, estimatedCalories: 600 },
+          ],
+          spawnWidget: { type: "NONE", data: {} },
+          audioBase64: null,
+          telemetry: telemetry(["sarvam-prism", "sarvam-105b-conversations"]),
+        },
+      }),
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    const before = gameStore.getState().boss.currentHp;
+    sendCommand("3x8 incline db 20kg tough, also ate 200g paneer");
+    await waitFor(() => expect(screen.getByText(/PR CRIT and protein loaded/)).toBeTruthy());
+    const s = gameStore.getState();
+    expect(s.boss.currentHp).toBeLessThan(before);
+    expect(s.session.staminaPotionType).toBe("lean_stamina"); // deterministic table: 200 g paneer -> 6.9 g/100 kcal
+    expect(screen.getByText(/Prism 44ms → 105B-Conv 410ms \| 770 tokens/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Undo/ }));
+    expect(gameStore.getState().boss.currentHp).toBe(before);
+    expect(gameStore.getState().session.staminaBuffActive).toBe(false);
+  });
+
+  it("falls back to the local engine with an inline notice when Sarvam fails", async () => {
+    mockBackend({ "/api/action": () => ({ status: 502, json: { error: { code: "BAD_JSON", message: "x" } } }) });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    sendCommand("12 min incline walk");
+    await waitFor(() => expect(screen.getByText(/Sarvam call failed \(BAD_JSON\)/)).toBeTruthy());
+    expect(gameStore.getState().logs.sets.at(-1)).toMatchObject({ exercise: "Incline Treadmill Walk", metric: "minutes", value: 12 });
+  });
+
+  it("localizes quest cards with Mayura when switching to Hindi (cached per exercise)", async () => {
+    const fetchMock = mockBackend({
+      "/api/translate-card": (body) => ({
+        json: {
+          translations: (body!.cards as Array<{ key: string; displayName: string }>).map((c) => ({
+            key: c.key,
+            copy: { displayName: `हिंदी ${c.displayName}`, starterAdvice: "हल्के वज़न से शुरू करो।", cues: { setup: "सेटअप", move: "मूव", avoid: "बचें" } },
+          })),
+          failed: [],
+          telemetry: telemetry(["mayura:v1"]),
+        },
+      }),
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "हि" }));
+    await waitFor(() => expect(screen.getAllByText("हिंदी Incline Dumbbell Press").length).toBeGreaterThan(0));
+    expect(screen.getByText("“हल्के वज़न से शुरू करो।”")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /फ़ॉर्म देखें/ }).getAttribute("href")).toContain("Incline%20Dumbbell%20Press");
+    const translateCalls = fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/translate-card")).length;
+    // back to English and to Hindi again: served from the cache, no new Mayura call
+    fireEvent.click(screen.getByRole("button", { name: "EN" }));
+    fireEvent.click(screen.getByRole("button", { name: "हि" }));
+    await waitFor(() => expect(screen.getAllByText("हिंदी Incline Dumbbell Press").length).toBeGreaterThan(0));
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/api/translate-card")).length).toBe(translateCalls);
+  });
+
+  it("builds the week with Sarvam-105B from the 30-second setup", async () => {
+    mockBackend({
+      "/api/generate-plan": (body) => {
+        const free = (body!.profile as { freeDays: number[] }).freeDays;
+        const ids = (body!.catalog as Array<{ id: string }>).map((c) => c.id);
+        const days = [0, 1, 2, 3, 4, 5, 6].filter((d) => !free.includes(d)).map((d) => ({ day: d, title: `AI Day ${d}`, exercises: ids.slice(0, 3).map((id) => ({ id, sets: 3, value: 10, kg: null })) }));
+        return { json: { plan: { title: "AI Split", coachIntro: "Sarvam built your week!", days }, telemetry: telemetry(["sarvam-105b-conversations"]) } };
+      },
+    });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Plan" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /Lose Fat \+ Get Stronger/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "START QUEST ▶" }));
+    await waitFor(() => expect(screen.getByText(/Sarvam built your week!/)).toBeTruthy());
+    const s = gameStore.getState();
+    expect(s.plan.source).toBe("sarvam");
+    expect(s.plan.title).toBe("AI Split");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
