@@ -330,6 +330,8 @@ interface TurnCtx {
   lastDamage: number;
   lastCrit: boolean;
   defeatedNow: boolean;
+  /** Set when a swap the AI asked for broke the contract and the library pick replaced it. */
+  swapFixedTo: string | null;
 }
 
 function unitOf(metric: Metric): string {
@@ -545,14 +547,34 @@ function placeQuest(d: AppState, quest: ExerciseQuest, mode: LocationMode, origi
   return withVars;
 }
 
-function swapActiveOp(d: AppState, a: Extract<AiAction, { type: "SWAP_ACTIVE_EXERCISE" }>): string | null {
+function swapActiveOp(d: AppState, a: Extract<AiAction, { type: "SWAP_ACTIVE_EXERCISE" }>, c: TurnCtx): string | null {
   const list = d.session.todayExercises;
   let idx = d.session.activeExerciseIndex;
   if (!list[idx] || list[idx].completedSets >= list[idx].targetSets) idx = list.findIndex((q) => q.completedSets < q.targetSets);
   const old = idx >= 0 ? list[idx] : undefined;
-  const ex = sanitizeAiExercise(a.exercise, d.profile, old);
+  let ex = sanitizeAiExercise(a.exercise, d.profile, old);
   if (!ex) return null;
   if (old && ghostKey(ex.englishName) === ghostKey(old.englishName)) return null; // already on it
+  // Contract backstop (the prompt says "same muscle as S.activeEx"): a swap never moves to another
+  // muscle or repeats an exercise already on today's list; the library's same-muscle pick replaces it.
+  if (old) {
+    const pick = ex;
+    const wrongMuscle = !NON_MUSCLE.includes(old.muscleGroup) && pick.muscleGroup !== old.muscleGroup;
+    const repeat = list.some((q, i) => i !== idx && ghostKey(q.englishName) === ghostKey(pick.englishName));
+    if (wrongMuscle || repeat) {
+      const joint = d.profile.constraints.includes("joint_friendly") || d.session.soreMuscles.length > 0;
+      const lib = gymAlternativeFor(old, {
+        room: d.session.locationMode === "room",
+        jointFriendly: joint,
+        noJumping: joint || d.profile.constraints.includes("no_jumping"),
+        excludeIds: list.map((q) => q.libraryId).filter((id): id is string => !!id),
+      });
+      const fixed = lib ? sanitizeAiExercise(aiExerciseFromLibrary(lib, d.profile, old), d.profile, old) : null;
+      if (!fixed) return null;
+      ex = fixed;
+      c.swapFixedTo = fixed.englishName;
+    }
+  }
   const placed = placeQuest(d, ex, d.session.locationMode, old);
   if (old && idx >= 0) {
     list[idx] = { ...placed, id: old.id, completedSets: Math.min(old.completedSets, placed.targetSets) };
@@ -761,7 +783,7 @@ export function sanitizeWidget(raw: unknown, d: AppState): WidgetPayload | null 
 // ---------------------------------------------------------------------------
 export function applyActionResponse(state: AppState, resp: ActionResponse, now: Date = new Date()): EngineResult {
   const d = clone(state);
-  const c: TurnCtx = { now, fx: [], pendingWidget: null, loggedSet: false, lastDamage: 0, lastCrit: false, defeatedNow: false };
+  const c: TurnCtx = { now, fx: [], pendingWidget: null, loggedSet: false, lastDamage: 0, lastCrit: false, defeatedNow: false, swapFixedTo: null };
   const summaries: string[] = [];
   const wasAllDone = allQuestsDone(d);
   const actions = Array.isArray(resp.actions) ? resp.actions.slice(0, 8) : [];
@@ -782,7 +804,7 @@ export function applyActionResponse(state: AppState, resp: ActionResponse, now: 
         s = logFoodOp(d, a, c);
         break;
       case "SWAP_ACTIVE_EXERCISE":
-        s = swapActiveOp(d, a);
+        s = swapActiveOp(d, a, c);
         break;
       case "ADD_CUSTOM_EXERCISE":
         s = addCustomOp(d, a, c);
@@ -812,7 +834,8 @@ export function applyActionResponse(state: AppState, resp: ActionResponse, now: 
   }
 
   const reply = str(resp.coachReply, 500);
-  if (reply) d.ui.coachMessage = reply;
+  if (c.swapFixedTo) d.ui.coachMessage = msg("coach.swapped", { name: c.swapFixedTo }); // the AI's text named its own pick
+  else if (reply) d.ui.coachMessage = reply;
   else if (c.defeatedNow) d.ui.coachMessage = msg("coach.defeated");
   else if (c.loggedSet) d.ui.coachMessage = c.lastCrit ? msg("coach.pr") : msg("coach.logged", { dmg: c.lastDamage });
   const taunt = str(resp.bossTaunt, 140);

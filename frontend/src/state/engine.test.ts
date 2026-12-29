@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SPRITES } from "../components/sprites";
+import { renderMsg } from "../i18n";
 import { addDays, dateKey, weekdayOf } from "./dates";
 import { applyActionResponse, localResponse, rollover, simulateMissedDays, zeroEnergyLocal } from "./engine";
 import { ghostKey } from "./gameMath";
@@ -185,6 +186,21 @@ describe("offline command parser", () => {
     const swap = r.actions.find((a) => a.type === "SWAP_ACTIVE_EXERCISE") as Extract<AiAction, { type: "SWAP_ACTIVE_EXERCISE" }>;
     expect(swap.exercise.englishName).toBe("Low-to-High Cable Fly");
   });
+  it("keeps an AI swap on the active muscle and off exercises already done today", () => {
+    const s = seed();
+    const row = { ...s, session: { ...s.session, activeExerciseIndex: 2 } }; // Cable Seated Row (back)
+    expect(row.session.todayExercises[2].englishName).toBe("Cable Seated Row");
+    const r = run(row, [{ type: "SWAP_ACTIVE_EXERCISE", exercise: { englishName: "Incline Dumbbell Press", muscleGroup: "chest" } }]);
+    const swapped = r.state.session.todayExercises[2];
+    expect(swapped.muscleGroup).toBe("back");
+    expect(swapped.englishName).not.toBe("Incline Dumbbell Press");
+    expect(swapped.equipment ?? []).not.toContain("cable");
+    expect(renderMsg("en-IN", r.state.ui.coachMessage)).toBe(`Swapped to ${swapped.englishName}. Same muscle, same mission.`);
+    // a sensible AI pick passes through untouched
+    const ok = run(row, [{ type: "SWAP_ACTIVE_EXERCISE", exercise: { englishName: "Lat Pulldown", muscleGroup: "back" } }]);
+    expect(ok.state.session.todayExercises[2].englishName).toBe("Lat Pulldown");
+  });
+
   it("handles holds, cardio and corrections (scenario 5)", () => {
     const r = parseLocalCommand("did 3x35s L-sit hold and 200g paneer", seed());
     expect(r.actions[0]).toMatchObject({ type: "LOG_SET", exercise: "L-Sit Hold", metric: "seconds", sets: 3, value: 35 });

@@ -126,7 +126,7 @@ cd ..\backend
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q tests
 ```
-- **Frontend:** 53 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend (including the first-run tour, tooltips and example commands).
+- **Frontend:** 54 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend (including the first-run tour, tooltips and example commands).
 - **Backend:** 25 tests, all Sarvam calls faked, so no key or network is needed.
 - **Live:** `backend/smoke_test.py` passes 12/12 against the real Sarvam API, both locally and against the Vercel deployment.
 
@@ -198,7 +198,7 @@ corequest-sarvam/
   - The server checks the script of every reply; a wrong one (e.g. Marathi for an English UI, or romanized Telugu) is re-rendered by Mayura.
   - A wrong-language boss taunt is dropped.
 - **Schedules and plans use day names** ("Wed", "Sun"), because live outputs mixed Sun=0 and Mon=0 numbering.
-- **Deterministic backstops on the AI's actions.** `EDIT_LAST_SET` needs a real correction cue (live, the model sometimes read "last rep was rough" as an edit). An obvious set or meal the model skipped ("3x8 incline db 20kg", "200g paneer") is added by the offline parser. Questions are never turned into logs.
+- **Deterministic backstops on the AI's actions.** `EDIT_LAST_SET` needs a real correction cue (live, the model sometimes read "last rep was rough" as an edit). An obvious set or meal the model skipped ("3x8 incline db 20kg", "200g paneer") is added by the offline parser. Questions are never turned into logs. A swap must stay on the active exercise's muscle and must not repeat something already on today's list (live, "machine taken" on Cable Seated Row once came back as an already-finished Incline Dumbbell Press); otherwise the library's same-muscle pick for the free equipment replaces it.
 - **Small rule fixes:**
   - Standard meals give the +10% their label promises; the spec's formula gave +15%.
   - Cardio damage counts sets × minutes.
