@@ -126,7 +126,7 @@ cd ..\backend
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q tests
 ```
-- **Frontend:** 67 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend (including the first-run tour, tooltips and example commands).
+- **Frontend:** 69 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend (including the first-run tour, tooltips and example commands).
 - **Backend:** 30 tests, all Sarvam calls faked, so no key or network is needed.
 - **Live:** `backend/smoke_test.py` passes 12/12 against the real Sarvam API, both locally and against the Vercel deployment.
 
@@ -202,7 +202,7 @@ corequest-sarvam/
   - `EDIT_LAST_SET` needs a real correction cue (the model sometimes read "last rep was rough" as an edit).
   - A set is only logged when the user reports one (numbers or a done-word: "did", "kiya", "chesa"), and a meal only when it was eaten ("ate", "khaya", "tinnanu", a quantity, or a meal time). Live, "skip this exercise" came back with an invented set and a protein question with an invented meal. Negated clauses ("I can't do 3x10", "I'm allergic to paneer") never become logs, and a soreness check-in needs the user to say how they feel (live, "I can't do the treadmill walk today" came back with an invented "legs (DOMS)" check-in).
   - An obvious set or meal the model skipped ("3x8 incline db 20kg", "ate 200g paneer") is added by the offline parser, but only when the model did nothing else with the message.
-  - A swap always changes the exercise, on the muscle of the exercise the user named ("I can't do cable rows" replaces the rows, not the exercise in progress), never repeats one already on today's list or one swapped away earlier that day, and is joint-friendly when the user mentions pain. Live, the model often "swapped" to the exercise already in progress, and once swapped back rows for an already-finished chest press; the library's same-muscle pick on free equipment replaces such picks. When the model only talks about a swap, the app makes it.
+  - A swap always changes the exercise, on the muscle of the exercise the user named ("I can't do cable rows" replaces the rows, not the exercise in progress), never repeats one already on today's list or one swapped away earlier that day, and is joint-friendly when the user mentions pain. Live, the model often "swapped" to the exercise already in progress, and once swapped back rows for an already-finished chest press; the library's same-muscle pick on free equipment replaces such picks. When the model only talks about a swap, the app makes it, and when it misses a sore spot ("my shoulder hurts"), the app records the check-in first so loads drop and the swap is joint-friendly.
   - Prism's instant answers need a matching word too: live, "skip this exercise" was routed to Undo with high confidence. Room mode is only switched on when the user says where they train ("I don't have dumbbells" is a swap).
 - **Small rule fixes:**
   - Standard meals give the +10% their label promises; the spec's formula gave +15%.

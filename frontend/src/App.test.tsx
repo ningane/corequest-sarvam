@@ -316,6 +316,21 @@ describe("coach tasks: swaps really happen", () => {
     expect(screen.getByText(new RegExp(`Swapped to ${active().englishName}`))).toBeTruthy();
   });
 
+  it("records the sore spot the model skipped, then swaps to a joint-friendly move", async () => {
+    mockBackend({ "/api/action": () => reply([{ type: "SWAP_ACTIVE_EXERCISE", exercise: { englishName: "Incline Dumbbell Press" } }], "Switch it up, shoulder pain is real.") });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    sendCommand("my shoulder hurts, I can't do this one");
+    await waitFor(() => expect(gameStore.getState().session.soreMuscles).toEqual(["shoulders"]));
+    const q = active();
+    expect(q.englishName).not.toBe("Incline Dumbbell Press");
+    expect(q.muscleGroup).toBe("chest");
+    expect(q.jointFriendly).toBe(true);
+    expect(gameStore.getState().session.recoveryBuffActive).toBe(true);
+    expect(screen.getByText(/Check-in: Mid · Shoulders/)).toBeTruthy();
+    expect(screen.getByText(new RegExp(`Swapped Incline Dumbbell Press → ${q.englishName}`))).toBeTruthy();
+  });
+
   it("never logs a set from 'I can't do 3x10' and clears the old 'logged' line", async () => {
     let next: unknown[] = [{ type: "LOG_SET", exercise: "Incline Dumbbell Press", metric: "reps", sets: 1, value: 10, weightKg: 17.5 }];
     mockBackend({ "/api/action": () => reply(next, "Noted.") });

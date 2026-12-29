@@ -334,6 +334,8 @@ interface TurnCtx {
   swapFixedTo: string | null;
   /** A swap was asked for but nothing suitable was found. */
   swapFailed: boolean;
+  /** Quest ids the soreness check-in already replaced this turn (a SWAP must not undo them). */
+  replaced: string[];
 }
 
 function unitOf(metric: Metric): string {
@@ -565,6 +567,7 @@ function swapActiveOp(d: AppState, a: Extract<AiAction, { type: "SWAP_ACTIVE_EXE
   if (named >= 0 && list[named].completedSets < list[named].targetSets) idx = named;
   else if (!list[idx] || list[idx].completedSets >= list[idx].targetSets) idx = list.findIndex((q) => q.completedSets < q.targetSets);
   const old = idx >= 0 ? list[idx] : undefined;
+  if (old && c.replaced.includes(old.id)) return null; // the check-in in this turn already swapped it
   let ex = sanitizeAiExercise(a.exercise, d.profile, old);
   if (!ex && !old) return null;
   // Contract backstop (the prompt says "a different exercise, same muscle as S.activeEx"): a swap
@@ -675,13 +678,14 @@ function toggleLocationOp(d: AppState, a: Extract<AiAction, { type: "TOGGLE_LOCA
   return msg(mode === "room" ? "sum.room" : "sum.gym");
 }
 
-function setSorenessOp(d: AppState, a: Extract<AiAction, { type: "SET_SORENESS" }>): string | null {
+function setSorenessOp(d: AppState, a: Extract<AiAction, { type: "SET_SORENESS" }>, c: TurnCtx): string | null {
   const readiness = normalizeReadiness(a.readiness) ?? d.session.readiness;
   const sore = a.soreMuscles !== undefined ? normalizeSoreList(a.soreMuscles) : d.session.soreMuscles;
   d.session.readiness = readiness;
   d.session.soreMuscles = sore;
   d.session.checkedIn = true;
   const room = d.session.locationMode === "room";
+  const swaps: string[] = [];
   d.session.todayExercises = d.session.todayExercises.map((q) => {
     if (q.completedSets >= q.targetSets) return q;
     const affected = soreAffects(q.muscleGroup, sore);
@@ -689,6 +693,9 @@ function setSorenessOp(d: AppState, a: Extract<AiAction, { type: "SET_SORENESS" 
       const lib = jointFriendlyAlternativeFor(q, room);
       if (lib) {
         const alt = questFromLibrary(lib, d.profile, { sets: q.targetSets });
+        c.replaced.push(q.id);
+        d.session.swappedOut = [...(d.session.swappedOut ?? []), q.englishName].slice(-20);
+        swaps.push(msg("sum.swappedFrom", { from: q.englishName, name: alt.englishName }));
         return { ...alt, id: q.id, completedSets: Math.min(q.completedSets, alt.targetSets), gymVariant: q.gymVariant, roomVariant: q.roomVariant, preSoreSwap: toVariant(q) };
       }
     }
@@ -700,7 +707,8 @@ function setSorenessOp(d: AppState, a: Extract<AiAction, { type: "SET_SORENESS" 
   });
   for (const q of d.session.todayExercises) if (q.completedSets < q.targetSets) applyLoadScaling(q, d.session);
   d.session.recoveryBuffActive = readiness === "cooked" || sore.length > 0;
-  return msg("sum.checkin", { readiness, sore: sore.join(",") });
+  const checkin = msg("sum.checkin", { readiness, sore: sore.join(",") });
+  return joinSummaries([checkin, ...swaps]) ?? checkin;
 }
 
 function remapPlanDays(d: AppState): void {
@@ -817,6 +825,7 @@ export function applyActionResponse(state: AppState, resp: ActionResponse, now: 
     defeatedNow: false,
     swapFixedTo: null,
     swapFailed: false,
+    replaced: [],
   };
   const summaries: string[] = [];
   const wasAllDone = allQuestsDone(d);
@@ -850,7 +859,7 @@ export function applyActionResponse(state: AppState, resp: ActionResponse, now: 
         s = toggleLocationOp(d, a);
         break;
       case "SET_SORENESS":
-        s = setSorenessOp(d, a);
+        s = setSorenessOp(d, a, c);
         break;
       case "UPDATE_SCHEDULE_AND_FOCUS":
         s = updateScheduleOp(d, a, c);

@@ -166,9 +166,11 @@ export function parseLocalCommand(text: string, state: AppState): ActionResponse
   const list = state.session.todayExercises;
   const swapIdx = edit ? -1 : swapRequestTarget(t, list, state.session.activeExerciseIndex);
   const sore = t.match(/\b(shoulder|knee|lower back|back|elbow|wrist|hip|neck)s?\b.*\b(tight|sore|pain|hurt|hurts|dard|noppi)\b|\b(tight|sore|pain|dard|noppi)\b.*\b(shoulder|knee|lower back|back|elbow|wrist|hip|neck)s?\b/);
-  if (sore) {
+  // "my shoulder doesn't hurt anymore" is the opposite of a sore spot.
+  const healed = /\b(doesn['’]?t|does not|isn['’]?t|is not|no longer|not (sore|tight|hurting)|any ?more|better now|feels? (fine|good|better))\b/.test(t);
+  if (sore && !healed) {
     const part = (sore[1] ?? sore[4] ?? "").trim();
-    actions.push({ type: "SET_SORENESS", readiness: state.session.readiness, soreMuscles: [part] });
+    actions.push({ type: "SET_SORENESS", readiness: state.session.readiness, soreMuscles: [...state.session.soreMuscles, part] });
   }
   // "Bench is taken", "I can't do cable rows", "swap this": a same-muscle exercise on free gear.
   if (swapIdx >= 0) {

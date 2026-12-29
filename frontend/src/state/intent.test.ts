@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderMsg } from "../i18n";
+import { renderMsg, renderSummary } from "../i18n";
 import { applyActionResponse, localResponse } from "./engine";
 import { findNamedQuest, swapRequestTarget } from "./intent";
 import { parseLocalCommand } from "./localParser";
@@ -101,6 +101,20 @@ describe("engine swap contract", () => {
     expect(back.session.swappedOut).toEqual(["Incline Dumbbell Press", "Low-to-High Cable Fly"]);
     const offline = applyActionResponse(back, parseLocalCommand("I can't do this one either", back), NOW).state.session.todayExercises[1];
     expect(["Incline Dumbbell Press", "Low-to-High Cable Fly", q.englishName]).not.toContain(offline.englishName);
+  });
+
+  it("a sore-spot check-in and a swap in one message swap only once", () => {
+    const r = run(seed(), [
+      { type: "SET_SORENESS", readiness: "mid", soreMuscles: ["shoulder"] },
+      { type: "SWAP_ACTIVE_EXERCISE", exercise: { englishName: "Incline Dumbbell Press", muscleGroup: "chest" } },
+    ]);
+    const q = r.state.session.todayExercises[1];
+    expect(r.state.session.soreMuscles).toEqual(["shoulders"]);
+    expect(q.englishName).not.toBe("Incline Dumbbell Press");
+    expect(q.jointFriendly).toBe(true);
+    expect(q.preSoreSwap?.englishName).toBe("Incline Dumbbell Press"); // restored once the shoulder is fine
+    // one swap (the check-in's); the model's SWAP in the same turn is skipped
+    expect(renderSummary("en-IN", r.state.ui.lastActionSummary)).toBe(`Check-in: Mid · Shoulders | Swapped Incline Dumbbell Press → ${q.englishName}`);
   });
 
   it("keeps the exercise when a photo shows the gear it already uses", () => {

@@ -42,8 +42,11 @@ function withBackstops(resp: ActionResponse, text: string, s: AppState): AiActio
   const has = (type: AiAction["type"]) => actions.some((a) => a.type === type);
   const isQuestion = QUESTION.test(text);
   const aiTask = actions.some((a) => AI_TASKS.has(a.type));
+  const local = parseLocalCommand(text, s).actions;
+  // "My shoulder hurts": record the sore spot first, so loads drop and the swap below is joint-friendly.
+  const sore = !has("SET_SORENESS") ? local.find((x) => x.type === "SET_SORENESS") : undefined;
+  if (sore) actions.unshift(sore);
   if (!isQuestion) {
-    const local = parseLocalCommand(text, s).actions;
     if (!has("ASK_COACH")) {
       if (!has("LOG_SET") && !aiTask) actions.push(...local.filter((x) => x.type === "LOG_SET"));
       if (!has("LOG_FOOD")) actions.push(...local.filter((x) => x.type === "LOG_FOOD"));
@@ -57,7 +60,7 @@ function withBackstops(resp: ActionResponse, text: string, s: AppState): AiActio
   const list = s.session.todayExercises;
   const named = findNamedQuest(text, list);
   const target = named >= 0 && named !== s.session.activeExerciseIndex ? list[named].englishName : undefined;
-  const pain = parseLocalCommand(text, s).actions.some((a) => a.type === "SET_SORENESS"); // "my shoulder hurts"
+  const pain = local.some((a) => a.type === "SET_SORENESS"); // "my shoulder hurts"
   return actions.map((a) =>
     a.type === "SWAP_ACTIVE_EXERCISE" ? { ...a, target: a.target ?? target, jointFriendly: a.jointFriendly || pain || undefined } : a,
   );
