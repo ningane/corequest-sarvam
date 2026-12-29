@@ -332,6 +332,8 @@ interface TurnCtx {
   defeatedNow: boolean;
   /** Set when a swap the AI asked for broke the contract and the library pick replaced it. */
   swapFixedTo: string | null;
+  /** A swap was asked for but nothing suitable was found. */
+  swapFailed: boolean;
 }
 
 function unitOf(metric: Metric): string {
@@ -549,20 +551,26 @@ function placeQuest(d: AppState, quest: ExerciseQuest, mode: LocationMode, origi
 
 function swapActiveOp(d: AppState, a: Extract<AiAction, { type: "SWAP_ACTIVE_EXERCISE" }>, c: TurnCtx): string | null {
   const list = d.session.todayExercises;
-  let idx = d.session.activeExerciseIndex;
-  if (!list[idx] || list[idx].completedSets >= list[idx].targetSets) idx = list.findIndex((q) => q.completedSets < q.targetSets);
+  const activeIdx = d.session.activeExerciseIndex;
+  let idx = activeIdx;
+  // "I can't do cable rows" while on incline press: replace the exercise that was named.
+  const named = a.target ? findExerciseIndex(list, a.target, activeIdx) : -1;
+  if (named >= 0 && list[named].completedSets < list[named].targetSets) idx = named;
+  else if (!list[idx] || list[idx].completedSets >= list[idx].targetSets) idx = list.findIndex((q) => q.completedSets < q.targetSets);
   const old = idx >= 0 ? list[idx] : undefined;
   let ex = sanitizeAiExercise(a.exercise, d.profile, old);
-  if (!ex) return null;
-  if (old && ghostKey(ex.englishName) === ghostKey(old.englishName)) return null; // already on it
-  // Contract backstop (the prompt says "same muscle as S.activeEx"): a swap never moves to another
-  // muscle or repeats an exercise already on today's list; the library's same-muscle pick replaces it.
+  if (!ex && !old) return null;
+  // Contract backstop (the prompt says "a different exercise, same muscle as S.activeEx"): a swap
+  // always changes the exercise, never moves to another muscle and never repeats one already on
+  // today's list. Otherwise the library's same-muscle pick for the free equipment replaces it.
   if (old) {
     const pick = ex;
-    const wrongMuscle = !NON_MUSCLE.includes(old.muscleGroup) && pick.muscleGroup !== old.muscleGroup;
-    const repeat = list.some((q, i) => i !== idx && ghostKey(q.englishName) === ghostKey(pick.englishName));
-    if (wrongMuscle || repeat) {
-      const joint = d.profile.constraints.includes("joint_friendly") || d.session.soreMuscles.length > 0;
+    const same = !!pick && ghostKey(pick.englishName) === ghostKey(old.englishName);
+    if (same && a.keepIfSame) return null; // a photo of the gear this exercise already uses
+    const wrongMuscle = !!pick && !NON_MUSCLE.includes(old.muscleGroup) && pick.muscleGroup !== old.muscleGroup;
+    const repeat = !!pick && list.some((q, i) => i !== idx && ghostKey(q.englishName) === ghostKey(pick.englishName));
+    if (!pick || same || wrongMuscle || repeat) {
+      const joint = d.profile.constraints.includes("joint_friendly") || d.session.soreMuscles.length > 0 || !!a.jointFriendly;
       const lib = gymAlternativeFor(old, {
         room: d.session.locationMode === "room",
         jointFriendly: joint,
@@ -570,19 +578,25 @@ function swapActiveOp(d: AppState, a: Extract<AiAction, { type: "SWAP_ACTIVE_EXE
         excludeIds: list.map((q) => q.libraryId).filter((id): id is string => !!id),
       });
       const fixed = lib ? sanitizeAiExercise(aiExerciseFromLibrary(lib, d.profile, old), d.profile, old) : null;
-      if (!fixed) return null;
+      if (!fixed) {
+        c.swapFailed = true;
+        return null;
+      }
       ex = fixed;
       c.swapFixedTo = fixed.englishName;
     }
   }
+  if (!ex) return null;
   const placed = placeQuest(d, ex, d.session.locationMode, old);
   if (old && idx >= 0) {
     list[idx] = { ...placed, id: old.id, completedSets: Math.min(old.completedSets, placed.targetSets) };
-    d.session.activeExerciseIndex = idx;
-  } else {
-    list.push(placed);
-    d.session.activeExerciseIndex = list.length - 1;
+    // Stay on the exercise in progress when a later one is swapped.
+    const cur = list[activeIdx];
+    if (idx === activeIdx || !cur || cur.completedSets >= cur.targetSets) d.session.activeExerciseIndex = idx;
+    return msg("sum.swappedFrom", { from: old.englishName, name: ex.englishName });
   }
+  list.push(placed);
+  d.session.activeExerciseIndex = list.length - 1;
   return msg("sum.swapped", { name: ex.englishName });
 }
 
@@ -783,7 +797,17 @@ export function sanitizeWidget(raw: unknown, d: AppState): WidgetPayload | null 
 // ---------------------------------------------------------------------------
 export function applyActionResponse(state: AppState, resp: ActionResponse, now: Date = new Date()): EngineResult {
   const d = clone(state);
-  const c: TurnCtx = { now, fx: [], pendingWidget: null, loggedSet: false, lastDamage: 0, lastCrit: false, defeatedNow: false, swapFixedTo: null };
+  const c: TurnCtx = {
+    now,
+    fx: [],
+    pendingWidget: null,
+    loggedSet: false,
+    lastDamage: 0,
+    lastCrit: false,
+    defeatedNow: false,
+    swapFixedTo: null,
+    swapFailed: false,
+  };
   const summaries: string[] = [];
   const wasAllDone = allQuestsDone(d);
   const actions = Array.isArray(resp.actions) ? resp.actions.slice(0, 8) : [];
@@ -835,6 +859,7 @@ export function applyActionResponse(state: AppState, resp: ActionResponse, now: 
 
   const reply = str(resp.coachReply, 500);
   if (c.swapFixedTo) d.ui.coachMessage = msg("coach.swapped", { name: c.swapFixedTo }); // the AI's text named its own pick
+  else if (c.swapFailed && !summaries.length) d.ui.coachMessage = msg("coach.swapNone");
   else if (reply) d.ui.coachMessage = reply;
   else if (c.defeatedNow) d.ui.coachMessage = msg("coach.defeated");
   else if (c.loggedSet) d.ui.coachMessage = c.lastCrit ? msg("coach.pr") : msg("coach.logged", { dmg: c.lastDamage });
@@ -863,8 +888,8 @@ export function applyActionResponse(state: AppState, resp: ActionResponse, now: 
   }
 
   if (resp.telemetry) d.ui.lastTelemetry = resp.telemetry;
-  const joined = joinSummaries(summaries);
-  if (joined) d.ui.lastActionSummary = joined;
+  // The green "what happened" line always describes this turn; a turn that changed nothing clears it.
+  d.ui.lastActionSummary = joinSummaries(summaries) || null;
   return { state: d, fx: c.fx, summaries, openSetup };
 }
 

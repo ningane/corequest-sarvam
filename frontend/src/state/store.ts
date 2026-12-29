@@ -194,6 +194,7 @@ export class GameStore {
     if (!hasWork) {
       // Pure undo or pure Q&A turn: just surface the coach reply / telemetry.
       const ui = { ...this.state.ui };
+      if (!undone) ui.lastActionSummary = null; // nothing changed this turn (an undo shows the restored line)
       if (resp.coachReply?.trim()) ui.coachMessage = resp.coachReply.trim().slice(0, 500);
       if (resp.bossTaunt?.trim()) ui.bossTaunt = resp.bossTaunt.trim().slice(0, 140);
       if (resp.telemetry) ui.lastTelemetry = resp.telemetry;

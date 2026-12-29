@@ -23,7 +23,7 @@ SYSTEM_PROMPT = (
     "LOG ex,sets,reps|secs|mins,kg,rpe,muscle (sets U did)\n"
     "EDIT changed kg|reps|secs|mins|sets|rpe (only when U corrects a log)\n"
     "FOOD item,g,protein,kcal\n"
-    "SWAP x (gear busy, pain, or U asks; same muscle as S.activeEx; at most one)\n"
+    "SWAP x (gear busy, pain, can't or won't do it, or U asks; a different exercise, same muscle as the move U names, else S.activeEx; at most one)\n"
     "ADD x (U asks to add a move)\n"
     "SORE readiness(cooked|mid|locked_in),parts[] (pain, tight or sore body part)\n"
     "MODE mode(gym|room) (home or no equipment = room)\n"

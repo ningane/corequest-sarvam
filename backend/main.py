@@ -181,6 +181,34 @@ def extract_plate_target(text: str) -> tuple[float | None, int]:
     return target, bar_kg
 
 
+# A fast path must also be visible in the words themselves, so a confident but wrong Prism
+# route cannot fire it: live, "skip this exercise" came back as UNDO (0.9+) and deleted a log.
+_FAST_CUES: dict[str, re.Pattern[str]] = {
+    "UNDO": re.compile(
+        r"\b(undo|revert|cancel|delete|remove|go back|take (?:that|it) back|wapas|vapas|hatao|hata do|mita do|venakki|teeseyi|teesey)\b"
+        r"|वापस|हटा|मिटा|रद्द|అన్‌డూ|వెనక్కి|తీసేయ్|రద్దు",
+        re.IGNORECASE,
+    ),
+    "ROOM_MODE": re.compile(
+        r"\b(room|home|house|hostel|hotel|ghar|intlo|illu|no gym|gym (?:is )?closed|gym band|no equipment|without (?:equipment|gear|weights)|bodyweight)\b"
+        r"|घर|कमरे|రూమ్|ఇంట్లో|ఇంటి",
+        re.IGNORECASE,
+    ),
+    "GYM_MODE": re.compile(r"\bgym\b|जिम|జిమ్", re.IGNORECASE),
+    "ZERO_ENERGY": re.compile(
+        r"\b(tired|exhausted|no energy|zero energy|low energy|drained|wiped|sleepy|burn(?:ed|t) out|thak|thaka|thaki|thakan|alasi|alasipoya|alasata|energy ledu|energy nahi)\b"
+        r"|थक|नींद|అలసి|అలసట|ఎనర్జీ లేదు",
+        re.IGNORECASE,
+    ),
+    "OPEN_SETUP": re.compile(r"\b(plan|setup|set up|routine|split|program|programme|beginner|start over)\b|प्लान|ప్లాన్", re.IGNORECASE),
+}
+
+
+def fast_cue_ok(choice: str, text: str) -> bool:
+    cue = _FAST_CUES.get(choice)
+    return cue is None or bool(cue.search(text))
+
+
 def fast_response(choice: str, text: str, summary: StateSummary) -> dict[str, Any] | None:
     reply = prompts.FAST_REPLIES.get(summary.lang, prompts.FAST_REPLIES["en-IN"]).get(choice, "")
     base: dict[str, Any] = {"coachReply": reply, "bossTaunt": None, "actions": [], "spawnWidget": {"type": "NONE", "data": {}}}
@@ -242,6 +270,66 @@ _CORRECTION = re.compile(
 )
 
 
+_LOCATION = re.compile(
+    r"\b(room|home|house|hostel|hotel|ghar|intlo|illu|gym|travel(?:ling|ing)?|trip|outdoors?|park|no equipment|without (?:equipment|gear|weights)|bodyweight)\b"
+    r"|घर|जिम|రూమ్|ఇంట్లో|జిమ్",
+    re.IGNORECASE,
+)
+
+
+_FOOD_WORDS = re.compile(
+    r"\b(paneer|panir|roti|rotis|chapati|chapatis|phulka|dal|daal|pappu|rice|chawal|annam|eggs?|anda|ande|guddu|gudlu|"
+    r"chicken|kodi|whey|protein shake|scoop|curd|dahi|perugu|yogh?urt|milk|doodh|paalu|oats|banana|kela|apple|idli|idly|"
+    r"dosa|upma|poha|biryani|biriyani|samosa|soya|tofu|fish|machli|chepa|mutton|sprouts|bread|toast|peanut butter|almonds?|"
+    r"badam|rajma|chana|chole)\b|पनीर|रोटी|दाल|चावल|अंडा|दही|दूध|పనీర్|పప్పు|అన్నం|గుడ్డు|పెరుగు|పాలు|చపాతీ",
+    re.IGNORECASE,
+)
+_SET_PATTERN = re.compile(r"\d+\s*[x×*]\s*\d+")
+_CLAUSE_SPLIT = re.compile(r",|;|\band also\b|\balso\b|\band\b|\baur\b|\bmariyu\b|\+|और|మరియు", re.IGNORECASE)
+_EAT_PREFIX = re.compile(r"^\s*(i\s+)?(just\s+)?(ate|had|eaten|finished|khaya|khaaya|kha liya|tinna|tinnanu|tinnaanu)\s+", re.IGNORECASE)
+_EATEN = re.compile(
+    r"\b(ate|eaten|had|have had|finished|drank|drunk|khaya|khaaya|kha liya|khayi|piya|pi liya|tinna|tinnanu|tinnaanu|thinnanu|tagina|tagaanu|taagaanu)\b"
+    r"|खाया|खा लिया|खाई|पिया|తిన్నా|తిన్నాను|తాగాను",
+    re.IGNORECASE,
+)
+_QUANTITY = re.compile(
+    r"^\s*\d+(?:\.\d+)?\s*(?:g|gm|gms|grams|ml|scoops?|cups?|bowls?|plates?|pieces?|pcs|slices?)?\s+\S|\d+(?:\.\d+)?\s*(?:g|gm|gms|grams|ml|scoops?)\b",
+    re.IGNORECASE,
+)
+_NEGATED = re.compile(
+    r"\b(can['’]?t|cannot|can not|couldn['’]?t|could not|unable|not able|won['’]?t|will not|don['’]?t|do not|didn['’]?t|did not|never|skip|skipping|skipped|avoid|allergic|"
+    r"nahi|nahin|nai|ledu|leka|kaadu|kadu|raadu|vaddu|kudaradu)\b|नहीं|नही|లేదు|కాదు|రాదు|వద్దు",
+    re.IGNORECASE,
+)
+# U reports sets with numbers ("3x8", "12 min") or a done-word; anything else is not a log.
+_DID = re.compile(
+    r"\b(did|done|finished|completed|logged|hit|crushed|smashed|knocked out|managed|kiya|kar liya|kar li|ho gaya|ho gya|chesa|chesanu|chesaanu|chesina|aipoyindi|ayyindi)\b"
+    r"|किया|किए|कर लिया|हो गया|చేశా|చేశాను|అయిపోయింది",
+    re.IGNORECASE,
+)
+_MEAL_TIME = re.compile(
+    r"\b(breakfast|lunch|dinner|snack|post[- ]?workout|pre[- ]?workout|nashta|khana|bhojanam|tiffin)\b|नाश्ता|खाना|భోజనం|టిఫిన్",
+    re.IGNORECASE,
+)
+
+
+def reports_sets(text: str) -> bool:
+    has_digit = bool(re.search(r"\d", text))
+    if _NEGATED.search(text) and not has_digit:
+        return False  # "skip this exercise", "I can't do this one"
+    return has_digit or bool(_DID.search(text))
+
+
+def reports_meal(text: str) -> bool:
+    for clause in _CLAUSE_SPLIT.split(text):
+        c = clause.strip()
+        if not c or _NEGATED.search(c):
+            continue
+        if _EATEN.search(c) or _MEAL_TIME.search(c) or (_QUANTITY.search(c) and _FOOD_WORDS.search(c)):
+            return True
+    return False
+
+
 def intent_guards(result: dict[str, Any], text: str) -> None:
     """Deterministic checks on the model's actions.
 
@@ -250,6 +338,16 @@ def intent_guards(result: dict[str, Any], text: str) -> None:
     edit of the last log; then the edit is dropped and its RPE moves onto the new set.
     """
     acts = result.get("actions") or []
+    # MODE only when U says where they train: "I don't have dumbbells" is a swap, not room mode.
+    if not _LOCATION.search(text):
+        acts = [a for a in acts if a.get("type") != "TOGGLE_LOCATION_MODE"]
+    # Logs only for what U reports doing or eating. Live, "skip this exercise" came back with an
+    # invented 3x10 set, and "allergic to paneer, what should I eat?" with an invented meal.
+    if not reports_sets(text):
+        acts = [a for a in acts if a.get("type") != "LOG_SET"]
+    if not reports_meal(text):
+        acts = [a for a in acts if a.get("type") != "LOG_FOOD"]
+    result["actions"] = acts
     edits = [a for a in acts if a.get("type") == "EDIT_LAST_SET"]
     if not edits:
         return
@@ -263,16 +361,6 @@ def intent_guards(result: dict[str, Any], text: str) -> None:
     result["actions"] = [a for a in acts if a.get("type") != "EDIT_LAST_SET"]
 
 
-_FOOD_WORDS = re.compile(
-    r"\b(paneer|panir|roti|rotis|chapati|chapatis|phulka|dal|daal|pappu|rice|chawal|annam|eggs?|anda|ande|guddu|gudlu|"
-    r"chicken|kodi|whey|protein shake|scoop|curd|dahi|perugu|yogh?urt|milk|doodh|paalu|oats|banana|kela|apple|idli|idly|"
-    r"dosa|upma|poha|biryani|biriyani|samosa|soya|tofu|fish|machli|chepa|mutton|sprouts|bread|toast|peanut butter|almonds?|"
-    r"badam|rajma|chana|chole)\b|पनीर|रोटी|दाल|चावल|अंडा|दही|दूध|పనీర్|పప్పు|అన్నం|గుడ్డు|పెరుగు|పాలు|చపాతీ",
-    re.IGNORECASE,
-)
-_SET_PATTERN = re.compile(r"\d+\s*[x×*]\s*\d+")
-_CLAUSE_SPLIT = re.compile(r",|;|\band also\b|\balso\b|\band\b|\baur\b|\bmariyu\b|\+|और|మరియు", re.IGNORECASE)
-_EAT_PREFIX = re.compile(r"^\s*(i\s+)?(just\s+)?(ate|had|eaten|finished|khaya|khaaya|kha liya|tinna|tinnanu|tinnaanu)\s+", re.IGNORECASE)
 _EAT_SUFFIX = re.compile(r"\s+(ate|had|khaya|khaaya|kha liya|khaya hai|tinna|tinnanu|tinnaanu|tinnanu bro)\s*$", re.IGNORECASE)
 
 
@@ -284,7 +372,9 @@ def food_backstop(result: dict[str, Any], text: str) -> None:
         return
     for clause in _CLAUSE_SPLIT.split(text):
         c = clause.strip()
-        if not c or _SET_PATTERN.search(c) or not _FOOD_WORDS.search(c):
+        if not c or _SET_PATTERN.search(c) or not _FOOD_WORDS.search(c) or _NEGATED.search(c):
+            continue
+        if not (_EATEN.search(c) or _QUANTITY.search(c)):  # "is dal good?", "allergic to paneer"
             continue
         item = _EAT_SUFFIX.sub("", _EAT_PREFIX.sub("", c)).strip(" .!")[:80]
         grams = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams|ml)\b", item, re.IGNORECASE)
@@ -307,8 +397,9 @@ def clean_for_tts(text: str) -> str:
 # ---------------------------------------------------------------------------
 # LLM turns
 # ---------------------------------------------------------------------------
-# Measured live: SYSTEM_PROMPT is ~491 tokens on Sarvam's tokenizer (+ chat-template overhead).
-SYSTEM_PROMPT_TOKENS = 505
+# Measured live (Dec 2026): SYSTEM_PROMPT plus the chat template is 531 prompt tokens on Sarvam's
+# tokenizer (534 with a 1-word user turn; 512 of them served from the prefix cache).
+SYSTEM_PROMPT_TOKENS = 535
 MAX_OUTPUT_TOKENS = 350
 
 
@@ -414,7 +505,7 @@ async def api_action(req: ActionRequest, request: Request) -> dict[str, Any]:
             choice, prob, step = await client.route(text)
             steps.append(step)
             threshold = 0.78 if is_indic(text, summary.lang) else 0.85
-            if choice != "FULL_AI" and prob >= threshold:
+            if choice != "FULL_AI" and prob >= threshold and fast_cue_ok(choice, text):
                 result = fast_response(choice, text, summary)
                 fast = result is not None
         except SarvamError as exc:

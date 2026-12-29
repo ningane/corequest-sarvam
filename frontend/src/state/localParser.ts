@@ -4,6 +4,7 @@
 // shape as POST /api/action, so one reducer handles both paths.
 import { findLibraryBySlang, gymAlternativeFor, LIB_BY_ID } from "./exerciseLibrary";
 import { localResponse } from "./engine";
+import { mentionsSwap, NEGATED, swapRequestTarget } from "./intent";
 import { msg } from "./messages";
 import { estimateMeal } from "./nutrition";
 import { questFromLibrary } from "./planner";
@@ -75,7 +76,14 @@ function parseSet(clause: string, state: AppState): AiAction | null {
   return null;
 }
 
+// A meal is only logged when it was eaten ("ate", "khaya", "tinnanu") or comes with a quantity
+// ("200g paneer", "2 roti"): "I'm allergic to paneer" or "is dal good?" is not a meal.
+const EATEN =
+  /\b(ate|eaten|had|have had|finished|drank|drunk|khaya|khaaya|kha liya|khayi|piya|pi liya|tinna|tinnanu|tinnaanu|thinnanu|tagina|tagaanu|taagaanu)\b|खाया|खा लिया|खाई|पिया|తిన్నా|తిన్నాను|తాగాను/i;
+const QUANTITY = /^\s*\d+(\.\d+)?\s*(g|gm|gms|grams|ml|scoops?|cups?|bowls?|plates?|pieces?|pcs|slices?)?\s+\S|\d+(\.\d+)?\s*(g|gm|gms|grams|ml|scoops?)\b/i;
+
 function parseFood(clause: string): AiAction | null {
+  if (!EATEN.test(clause) && !QUANTITY.test(clause)) return null;
   const est = estimateMeal(clause);
   if (!est) return null;
   const grams = clause.match(new RegExp(`${NUM}\\s*(g|gm|gms|grams|ml)\\b`, "i"));
@@ -143,6 +151,8 @@ export function parseLocalCommand(text: string, state: AppState): ActionResponse
   if (edit) actions.push(edit);
   else {
     for (const clause of t.split(SPLIT).map((c) => c.trim()).filter(Boolean)) {
+      // "I can't do 3x10", "skipped breakfast", "swap the 3x10 incline": not logs.
+      if (NEGATED.test(clause) || mentionsSwap(clause)) continue;
       const set = parseSet(clause, state);
       if (set) {
         actions.push(set);
@@ -153,19 +163,27 @@ export function parseLocalCommand(text: string, state: AppState): ActionResponse
     }
   }
 
-  const busy = /\b(taken|busy|occupied|in use|not free|khali nahi|khali ledu|full|crowded)\b/.test(t);
+  const list = state.session.todayExercises;
+  const swapIdx = edit ? -1 : swapRequestTarget(t, list, state.session.activeExerciseIndex);
   const sore = t.match(/\b(shoulder|knee|lower back|back|elbow|wrist|hip|neck)s?\b.*\b(tight|sore|pain|hurt|hurts|dard|noppi)\b|\b(tight|sore|pain|dard|noppi)\b.*\b(shoulder|knee|lower back|back|elbow|wrist|hip|neck)s?\b/);
   if (sore) {
     const part = (sore[1] ?? sore[4] ?? "").trim();
     actions.push({ type: "SET_SORENESS", readiness: state.session.readiness, soreMuscles: [part] });
   }
-  if (busy && active) {
+  // "Bench is taken", "I can't do cable rows", "swap this": a same-muscle exercise on free gear.
+  if (swapIdx >= 0) {
+    const target = list[swapIdx];
     const room = state.session.locationMode === "room";
-    const lib = gymAlternativeFor(active, { room, jointFriendly: !!sore || state.profile.constraints.includes("joint_friendly") });
+    const lib = gymAlternativeFor(target, {
+      room,
+      jointFriendly: !!sore || state.profile.constraints.includes("joint_friendly"),
+      excludeIds: list.map((q) => q.libraryId).filter((id): id is string => !!id),
+    });
     if (lib) {
-      const q = questFromLibrary(lib, state.profile, { sets: active.targetSets });
+      const q = questFromLibrary(lib, state.profile, { sets: target.targetSets });
       actions.push({
         type: "SWAP_ACTIVE_EXERCISE",
+        target: target.englishName,
         exercise: {
           englishName: q.englishName,
           category: q.category,

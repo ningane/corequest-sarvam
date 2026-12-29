@@ -274,3 +274,61 @@ describe("first-run help", () => {
     expect(localStorage.getItem(HINTS_KEY)).toBe("1");
   });
 });
+
+describe("coach tasks: swaps really happen", () => {
+  const reply = (actions: unknown[], coachReply = "On it.") => ({
+    json: { coachReply, bossTaunt: null, actions, spawnWidget: { type: "NONE", data: {} }, audioBase64: null, telemetry: telemetry(["sarvam-prism", "sarvam-105b-conversations"]) },
+  });
+  const active = () => gameStore.getState().session.todayExercises[gameStore.getState().session.activeExerciseIndex];
+
+  it("swaps even when the model 'swaps' to the exercise you are already on", async () => {
+    mockBackend({ "/api/action": () => reply([{ type: "SWAP_ACTIVE_EXERCISE", exercise: { englishName: "Incline Dumbbell Press", metric: "reps" } }], "Swap it out, no cap.") });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    const sets = gameStore.getState().logs.sets.length;
+    sendCommand("i cant do this exercise");
+    await waitFor(() => expect(active().englishName).not.toBe("Incline Dumbbell Press"));
+    expect(active().muscleGroup).toBe("chest");
+    expect(screen.getByText(new RegExp(`Swapped to ${active().englishName}`))).toBeTruthy();
+    expect(screen.getByText(new RegExp(`Swapped Incline Dumbbell Press → ${active().englishName}`))).toBeTruthy();
+    expect(gameStore.getState().logs.sets.length).toBe(sets);
+  });
+
+  it("replaces the exercise you named, not the one in progress, and logs nothing", async () => {
+    mockBackend({ "/api/action": () => reply([{ type: "SWAP_ACTIVE_EXERCISE", exercise: { englishName: "Floor Press", muscleGroup: "chest" } }]) });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    const sets = gameStore.getState().logs.sets.length;
+    sendCommand("I can't do cable rows today, my grip is gone");
+    await waitFor(() => expect(gameStore.getState().session.todayExercises[2].englishName).not.toBe("Cable Seated Row"));
+    const s = gameStore.getState();
+    expect(s.session.todayExercises[2].muscleGroup).toBe("back");
+    expect(active().englishName).toBe("Incline Dumbbell Press");
+    expect(s.logs.sets.length).toBe(sets);
+  });
+
+  it("makes the swap itself when the model only talks about it", async () => {
+    mockBackend({ "/api/action": () => reply([{ type: "ASK_COACH" }], "Try something gentler today.") });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    sendCommand("yeh exercise nahi kar sakta");
+    await waitFor(() => expect(active().englishName).not.toBe("Incline Dumbbell Press"));
+    expect(screen.getByText(new RegExp(`Swapped to ${active().englishName}`))).toBeTruthy();
+  });
+
+  it("never logs a set from 'I can't do 3x10' and clears the old 'logged' line", async () => {
+    let next: unknown[] = [{ type: "LOG_SET", exercise: "Incline Dumbbell Press", metric: "reps", sets: 1, value: 10, weightKg: 17.5 }];
+    mockBackend({ "/api/action": () => reply(next, "Noted.") });
+    render(<App />);
+    await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
+    sendCommand("did 1x10 incline db 17.5kg");
+    await waitFor(() => expect(screen.getByText(/1×10 @ 17\.5kg/)).toBeTruthy()); // a CRIT: 10 reps beats the 17.5 kg × 8 Ghost
+    const sets = gameStore.getState().logs.sets.length;
+    next = [{ type: "ASK_COACH" }];
+    sendCommand("I can't do 3x10 at 17.5kg, it's too heavy");
+    await waitFor(() => expect(gameStore.getState().ui.coachMessage).toBe("Noted."));
+    expect(gameStore.getState().logs.sets.length).toBe(sets);
+    expect(screen.queryByText(/1×10 @ 17\.5kg/)).toBeNull();
+    expect(screen.getByRole("button", { name: /Undo/ })).toBeTruthy();
+  });
+});

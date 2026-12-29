@@ -106,11 +106,11 @@ export default function CommandBar(props: Props) {
         </div>
       )}
 
-      {(summary || canUndo) && (
+      {summary ? (
         <div className="flex items-center gap-2 rounded-xl bg-neon-lime/[0.07] py-1.5 pl-3 pr-1">
           <IconCheck className="h-4 w-4 text-neon-lime" />
           <p className="line-clamp-2 min-w-0 flex-1 break-words text-[13px] leading-snug text-neon-lime" title={summary} lang={lang}>
-            {summary || "…"}
+            {summary}
           </p>
           <Tip content={t(lang, "tip.undo")} describe={false}>
             <button type="button" className="btn btn-ghost btn-sm" onClick={props.onUndo} disabled={!canUndo}>
@@ -118,6 +118,16 @@ export default function CommandBar(props: Props) {
             </button>
           </Tip>
         </div>
+      ) : (
+        canUndo && (
+          <div className="-mt-1 flex justify-end">
+            <Tip content={t(lang, "tip.undo")} describe={false}>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={props.onUndo}>
+                <IconUndo /> {t(lang, "cmd.undo")}
+              </button>
+            </Tip>
+          </div>
+        )
       )}
 
       <div data-tour="composer" className="space-y-2.5">

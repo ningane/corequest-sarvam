@@ -277,7 +277,16 @@ export type AiAction =
     }
   | { type: "EDIT_LAST_SET"; weightKg?: number | null; value?: number | null; sets?: number | null; rpe?: number | null }
   | { type: "LOG_FOOD"; item: string; grams?: number | null; estimatedProteinG?: number; estimatedCalories?: number }
-  | { type: "SWAP_ACTIVE_EXERCISE"; exercise: AiExercise }
+  | {
+      type: "SWAP_ACTIVE_EXERCISE";
+      exercise: AiExercise;
+      /** CoreQuest addition: English name of the exercise to replace (default: the active one). */
+      target?: string;
+      /** CoreQuest addition: a photo of the gear the exercise already uses is not a swap request. */
+      keepIfSame?: boolean;
+      /** CoreQuest addition: U mentioned pain, so a fallback pick must be joint-friendly. */
+      jointFriendly?: boolean;
+    }
   | { type: "ADD_CUSTOM_EXERCISE"; exercise: AiExercise; saveToLibrary?: boolean }
   | { type: "ACTIVATE_ZERO_ENERGY"; miniQuestExercises?: AiExercise[] }
   | { type: "TOGGLE_LOCATION_MODE"; mode: string; swappedExercises?: AiExercise[] }

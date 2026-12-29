@@ -379,3 +379,57 @@ def test_food_backstop_adds_missed_meals_only():
     h = {"actions": []}
     main.food_backstop(h, "2 roti aur dal khaya")
     assert [a["item"] for a in h["actions"]] == ["2 roti", "dal"]
+
+
+def test_fast_path_needs_a_matching_cue(api):
+    # Live: Prism routed "skip this exercise" to UNDO with high confidence and deleted a log.
+    api.route_result = ("UNDO", 0.97)
+    skip = post_action(api, "skip this exercise").json()
+    assert skip["telemetry"]["fastPathUsed"] is False
+    assert {"type": "UNDO"} not in skip["actions"]
+    assert api.calls.chat == 1
+    assert post_action(api, "undo that").json()["actions"] == [{"type": "UNDO"}]
+    api.route_result = ("ROOM_MODE", 0.95)
+    assert post_action(api, "I can't do this exercise").json()["telemetry"]["fastPathUsed"] is False
+    assert post_action(api, "aaj ghar pe hoon").json()["actions"][0]["mode"] == "room"
+    assert api.calls.chat == 2
+
+
+def test_location_toggle_needs_a_location_cue():
+    r = {"actions": [{"type": "SWAP_ACTIVE_EXERCISE", "exercise": {"englishName": "Barbell Bench Press"}}, {"type": "TOGGLE_LOCATION_MODE", "mode": "room"}]}
+    main.intent_guards(r, "I don't have dumbbells")
+    assert [a["type"] for a in r["actions"]] == ["SWAP_ACTIVE_EXERCISE"]
+    for text in ("training at home today", "hotel gym is closed", "aaj ghar pe hoon", "back at the gym"):
+        keep = {"actions": [{"type": "TOGGLE_LOCATION_MODE", "mode": "room"}]}
+        main.intent_guards(keep, text)
+        assert keep["actions"], text
+
+
+def test_food_backstop_needs_an_eaten_meal():
+    for text in ("I'm allergic to paneer", "should I eat roti tonight", "I didn't eat dal today", "paneer nahi khaya"):
+        r = {"actions": []}
+        main.food_backstop(r, text)
+        assert r["actions"] == [], text
+    q = {"actions": []}
+    main.food_backstop(q, "paneer 200g")
+    assert q["actions"][0]["item"] == "paneer 200g"
+
+
+def test_no_invented_logs():
+    # Live: "skip this exercise" came back with a made-up 3x10 set, and a protein question with a made-up meal.
+    r = {"actions": [{"type": "SWAP_ACTIVE_EXERCISE", "exercise": {"englishName": "Incline Dumbbell Fly"}},
+                     {"type": "LOG_SET", "exercise": "Incline Dumbbell Fly", "sets": 3, "value": 10.0}]}
+    main.intent_guards(r, "skip this exercise")
+    assert [a["type"] for a in r["actions"]] == ["SWAP_ACTIVE_EXERCISE"]
+    m = {"actions": [{"type": "LOG_FOOD", "item": "grilled chicken", "grams": 120.0}]}
+    main.intent_guards(m, "I'm allergic to paneer, what protein should I eat?")
+    assert m["actions"] == []
+    for text in ("did my last set", "3x8 incline db 20kg", "teen set kiya", "aipoyindi bro"):
+        keep = {"actions": [{"type": "LOG_SET", "exercise": "Incline Dumbbell Press", "sets": 1, "value": 10.0}]}
+        main.intent_guards(keep, text)
+        assert keep["actions"], text
+    for text in ("ate 200g paneer", "chicken breast for lunch", "2 roti aur dal khaya", "200 గ్రాముల పనీర్ తిన్నాను"):
+        keep = {"actions": [{"type": "LOG_FOOD", "item": "paneer"}]}
+        main.intent_guards(keep, text)
+        assert keep["actions"], text
+

@@ -12,11 +12,56 @@ import WidgetSlot from "./components/WidgetSlot";
 import { t } from "./i18n";
 import { compressImage, MediaUnsupportedError, useRecorder } from "./media";
 import { HINTS_KEY, readFlag, TOUR_KEY, writeFlag } from "./onboarding";
+import { findNamedQuest } from "./state/intent";
 import { parseLocalCommand } from "./state/localParser";
 import { exercisesPerSession, generateOfflinePlan, planCatalog, planFromAi } from "./state/planner";
+import { msg } from "./state/messages";
 import { gameStore, useGameState } from "./state/store";
-import type { TelemetryStep, UserProfile, WeeklyPlan } from "./state/types";
+import type { ActionResponse, AiAction, AppState, TelemetryStep, UserProfile, WeeklyPlan } from "./state/types";
 import { useCardTranslations } from "./translation";
+
+const QUESTION = /\?|^\s*(what|how|why|when|which|should|kya|kaise|kyun|kyon|ela|enti|endhuku)\b|^\s*(can|could|do|does|did|is|are)\s+(i|you|we|u|it|this|that)\b/i;
+const AI_TASKS = new Set<AiAction["type"]>([
+  "SWAP_ACTIVE_EXERCISE",
+  "ADD_CUSTOM_EXERCISE",
+  "EDIT_LAST_SET",
+  "ACTIVATE_ZERO_ENERGY",
+  "TOGGLE_LOCATION_MODE",
+  "UPDATE_SCHEDULE_AND_FOCUS",
+  "UPDATE_GOALS_AND_CONSTRAINTS",
+]);
+
+/**
+ * Deterministic backstops on a Sarvam turn. Only when the model did nothing of the kind itself:
+ * an obvious set or meal it skipped is added ("3x8 incline db 20kg", "ate 200g paneer"), and so is
+ * a clear swap request ("I can't do cable rows", "bench is taken"). Swaps land on the exercise the
+ * user named. Questions and negated clauses ("I can't do 3x10") never turn into logs.
+ */
+function withBackstops(resp: ActionResponse, text: string, s: AppState): AiAction[] {
+  const actions = [...resp.actions];
+  const has = (type: AiAction["type"]) => actions.some((a) => a.type === type);
+  const isQuestion = QUESTION.test(text);
+  const aiTask = actions.some((a) => AI_TASKS.has(a.type));
+  if (!isQuestion) {
+    const local = parseLocalCommand(text, s).actions;
+    if (!has("ASK_COACH")) {
+      if (!has("LOG_SET") && !aiTask) actions.push(...local.filter((x) => x.type === "LOG_SET"));
+      if (!has("LOG_FOOD")) actions.push(...local.filter((x) => x.type === "LOG_FOOD"));
+    }
+    const swap = !aiTask ? local.find((x) => x.type === "SWAP_ACTIVE_EXERCISE") : undefined;
+    if (swap) {
+      actions.push(swap);
+      resp.coachReply = msg("coach.swapped", { name: swap.exercise.englishName });
+    }
+  }
+  const list = s.session.todayExercises;
+  const named = findNamedQuest(text, list);
+  const target = named >= 0 && named !== s.session.activeExerciseIndex ? list[named].englishName : undefined;
+  const pain = parseLocalCommand(text, s).actions.some((a) => a.type === "SET_SORENESS"); // "my shoulder hurts"
+  return actions.map((a) =>
+    a.type === "SWAP_ACTIVE_EXERCISE" ? { ...a, target: a.target ?? target, jointFriendly: a.jointFriendly || pain || undefined } : a,
+  );
+}
 
 export default function App() {
   const state = useGameState();
@@ -114,19 +159,11 @@ export default function App() {
           stateSummary: buildStateSummary(s),
           audioEnabled: s.profile.audioEnabled,
         });
-        // Deterministic backstop: never lose an obvious set or meal the model skipped
-        // ("3x8 incline db 20kg", "200g paneer"). Questions are left alone.
-        if (!opts.imageBase64) {
-          const isQuestion = /\?|^\s*(what|how|why|when|which|should|can|kya|kaise|kyun|ela|enti|endhuku)\b/i.test(text);
-          const has = (type: string) => resp.actions.some((a) => a.type === type);
-          if (!isQuestion && !has("ASK_COACH")) {
-            const local = parseLocalCommand(text, s).actions;
-            const extra = [
-              ...(!has("LOG_SET") && !has("EDIT_LAST_SET") && !has("ADD_CUSTOM_EXERCISE") ? local.filter((x) => x.type === "LOG_SET") : []),
-              ...(!has("LOG_FOOD") ? local.filter((x) => x.type === "LOG_FOOD") : []),
-            ];
-            if (extra.length) resp.actions = [...resp.actions, ...extra];
-          }
+        if (opts.imageBase64) {
+          // A photo of the gear the current exercise already uses means "keep going", not "swap".
+          resp.actions = resp.actions.map((a) => (a.type === "SWAP_ACTIVE_EXERCISE" ? { ...a, keepIfSame: true } : a));
+        } else {
+          resp.actions = withBackstops(resp, text, s);
         }
         if (opts.extraSteps?.length) {
           resp.telemetry.steps = [...opts.extraSteps, ...(resp.telemetry.steps ?? [])];

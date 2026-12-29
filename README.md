@@ -53,7 +53,7 @@ All six share a single `SARVAM_API_KEY`. It is only ever read from `backend/.env
 | 6 | **Token Factory Vision** | `qwen38-27b` (fallback `glm5.3-flash`) | `POST /v2/chat/completions` with an inline `data:image/jpeg;base64,…` `image_url` block, JSON mode, and reasoning off (`"none"` for qwen, `"low"` for glm, which rejects `"none"`) | Optional camera: point at free gym equipment for a Chaos swap, or at a meal or thali for a Stamina Potion | `backend/main.py` → `vision_turn()` · `frontend/src/media.ts` → `compressImage()` (≤512 px JPEG) |
 
 ### ≤1,000-token turn budget (measured live)
-- **Static, prefix-cacheable system prompt.** `prompts.SYSTEM_PROMPT` is byte-for-byte identical on every call: no timestamps and no user state. It measures about **490 tokens** on Sarvam's tokenizer, and after the first call Sarvam serves 480–700 prompt tokens from cache (₹0.25 per 1M tokens instead of ₹10).
+- **Static, prefix-cacheable system prompt.** `prompts.SYSTEM_PROMPT` is byte-for-byte identical on every call: no timestamps and no user state. It measures about **530 tokens** on Sarvam's tokenizer (with the chat template), and after the first call Sarvam serves 510–700 prompt tokens from cache (₹0.25 per 1M tokens instead of ₹10).
 - **Compact wire format.** The model speaks the spec's "compact JSON schema with short keys": short action names (`LOG`, `SWAP`, `SORE`, …) and value keys that carry the metric (`reps` / `secs` / `mins`). `backend/schemas.py` expands them back into the full action registry, so the frontend only ever sees canonical actions.
 - **Compact `stateSummary` + user text + one language line** (~180 tokens). It holds only lang, persona, goals, readiness, sore, mode, `activeEx` and `lastSet`; logs and history are never sent. The per-turn `L=` line sits in the user message, so it never breaks the cache.
 - **`max_tokens` is sized per request** (at most 350, typically about 300), so prompt plus completion stays ≤1,000. Measured 105B turns run **720–830 tokens**. Truncated JSON is repaired safely: a half-written action is dropped, never half-applied.
@@ -126,8 +126,8 @@ cd ..\backend
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q tests
 ```
-- **Frontend:** 54 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend (including the first-run tour, tooltips and example commands).
-- **Backend:** 25 tests, all Sarvam calls faked, so no key or network is needed.
+- **Frontend:** 66 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend (including the first-run tour, tooltips and example commands).
+- **Backend:** 29 tests, all Sarvam calls faked, so no key or network is needed.
 - **Live:** `backend/smoke_test.py` passes 12/12 against the real Sarvam API, both locally and against the Vercel deployment.
 
 ---
@@ -192,13 +192,18 @@ corequest-sarvam/
 - **`sarvamai>=0.1.53` → `>=0.1.52,<0.2`.** As of Dec 2026, 0.1.53 exists only as a pre-release (`0.1.53a1`), so `>=0.1.53` silently installs an alpha SDK. The REST fields used (`language_code`, JSON-array `keyterms`, Prism `criteria`) were checked against both the docs and SDK 0.1.52.
 - **Plate Math plates.** The spec's code listed a 15 kg plate, but its own example, blueprint and copy all say "50 kg = 10 + 5 per side". The default set is therefore `[20, 10, 5, 2.5, 1.25]`, and a custom list can be passed in.
 - **Boss HP 1,200 → 2,400 per session (`BASE_HP_PER_SESSION`).** With Momentum (up to 2.5x), weakness and crits stacked on the spec's 1,200, a weekly boss fell in about 1.3 sessions. At 2,400 it takes roughly 3 of the planned sessions. It's a one-line constant if you prefer the original.
-- **Prompt ~490 tokens instead of ~380.** In a live 14-case EN/HI/TE eval, shorter variants scored 6–10/14 because the model described actions without emitting them, while this prompt scored 13–14/14. The strict ≤1,000-token turn budget is kept by sizing `max_tokens` per request rather than by starving the prompt.
+- **Prompt ~530 tokens instead of ~380.** In a live 14-case EN/HI/TE eval, shorter variants scored 6–10/14 because the model described actions without emitting them, while this prompt scored 13–14/14 (it later grew by one clause that makes swaps always pick a different exercise for the muscle the user names). The strict ≤1,000-token turn budget is kept by sizing `max_tokens` per request rather than by starving the prompt.
 - **Language is enforced, not hoped for.**
   - A per-turn `L=` line names the reply script.
   - The server checks the script of every reply; a wrong one (e.g. Marathi for an English UI, or romanized Telugu) is re-rendered by Mayura.
   - A wrong-language boss taunt is dropped.
 - **Schedules and plans use day names** ("Wed", "Sun"), because live outputs mixed Sun=0 and Mon=0 numbering.
-- **Deterministic backstops on the AI's actions.** `EDIT_LAST_SET` needs a real correction cue (live, the model sometimes read "last rep was rough" as an edit). An obvious set or meal the model skipped ("3x8 incline db 20kg", "200g paneer") is added by the offline parser. Questions are never turned into logs. A swap must stay on the active exercise's muscle and must not repeat something already on today's list (live, "machine taken" on Cable Seated Row once came back as an already-finished Incline Dumbbell Press); otherwise the library's same-muscle pick for the free equipment replaces it.
+- **Deterministic backstops on the AI's actions.** Seen live and now enforced in code:
+  - `EDIT_LAST_SET` needs a real correction cue (the model sometimes read "last rep was rough" as an edit).
+  - A set is only logged when the user reports one (numbers or a done-word: "did", "kiya", "chesa"), and a meal only when it was eaten ("ate", "khaya", "tinnanu", a quantity, or a meal time). Live, "skip this exercise" came back with an invented set and a protein question with an invented meal. Negated clauses ("I can't do 3x10", "I'm allergic to paneer") never become logs.
+  - An obvious set or meal the model skipped ("3x8 incline db 20kg", "ate 200g paneer") is added by the offline parser, but only when the model did nothing else with the message.
+  - A swap always changes the exercise, on the muscle of the exercise the user named ("I can't do cable rows" replaces the rows, not the exercise in progress), never repeats one already on today's list, and is joint-friendly when the user mentions pain. Live, the model often "swapped" to the exercise already in progress, and once swapped back rows for an already-finished chest press; the library's same-muscle pick on free equipment replaces such picks. When the model only talks about a swap, the app makes it.
+  - Prism's instant answers need a matching word too: live, "skip this exercise" was routed to Undo with high confidence. Room mode is only switched on when the user says where they train ("I don't have dumbbells" is a swap).
 - **Small rule fixes:**
   - Standard meals give the +10% their label promises; the spec's formula gave +15%.
   - Cardio damage counts sets × minutes.
