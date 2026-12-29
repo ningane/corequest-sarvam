@@ -313,6 +313,15 @@ _MEAL_TIME = re.compile(
 )
 
 
+# Soreness / readiness only when U says how they feel: live, "I can't do the treadmill walk today"
+# came back with an invented "legs (DOMS)" check-in, which would have lowered every load.
+_BODY_CUE = re.compile(
+    r"\b(sore|soreness|pain|painful|hurts?|hurting|ache|aching|tight|stiff|injur\w*|strain\w*|pulled|twinge|doms|cramp\w*|"
+    r"cooked|tired|exhausted|fresh|locked in|mid|energ\w*|dard|noppi|nopi|thak\w*|alasi\w*)\b|दर्द|थक|నొప్పి|అలసి",
+    re.IGNORECASE,
+)
+
+
 def reports_sets(text: str) -> bool:
     has_digit = bool(re.search(r"\d", text))
     if _NEGATED.search(text) and not has_digit:
@@ -347,6 +356,8 @@ def intent_guards(result: dict[str, Any], text: str) -> None:
         acts = [a for a in acts if a.get("type") != "LOG_SET"]
     if not reports_meal(text):
         acts = [a for a in acts if a.get("type") != "LOG_FOOD"]
+    if not _BODY_CUE.search(text):
+        acts = [a for a in acts if a.get("type") != "SET_SORENESS"]
     result["actions"] = acts
     edits = [a for a in acts if a.get("type") == "EDIT_LAST_SET"]
     if not edits:

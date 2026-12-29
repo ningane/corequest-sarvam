@@ -433,3 +433,13 @@ def test_no_invented_logs():
         main.intent_guards(keep, text)
         assert keep["actions"], text
 
+
+def test_no_invented_check_in():
+    r = {"actions": [{"type": "SET_SORENESS", "readiness": "mid", "soreMuscles": ["legs_doms"]}, {"type": "SWAP_ACTIVE_EXERCISE", "exercise": {"englishName": "Stationary Bike Intervals"}}]}
+    main.intent_guards(r, "I can't do the treadmill walk today")
+    assert [a["type"] for a in r["actions"]] == ["SWAP_ACTIVE_EXERCISE"]
+    for text in ("my shoulder hurts", "I'm cooked today", "knees are sore", "kandhe mein dard hai", "bhuja noppi ga undi"):
+        keep = {"actions": [{"type": "SET_SORENESS", "readiness": "cooked", "soreMuscles": []}]}
+        main.intent_guards(keep, text)
+        assert keep["actions"], text
+
