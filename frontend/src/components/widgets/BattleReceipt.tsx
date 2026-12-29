@@ -2,6 +2,7 @@ import { useState } from "react";
 import { t } from "../../i18n";
 import { receiptStats, type ReceiptStats } from "../../state/receipt";
 import type { AppState, BossId, LangCode } from "../../state/types";
+import { IconDownload, IconReceipt } from "../icons";
 import { SPRITES, spriteRuns } from "../sprites";
 
 const FONT_STACK = `"Press Start 2P", "Noto Sans Devanagari", "Noto Sans Telugu", monospace`;
@@ -102,9 +103,9 @@ async function renderReceiptPng(stats: ReceiptStats, lang: LangCode, bossId: Bos
 
 function Row({ k, v, color }: { k: string; v: string; color: string }) {
   return (
-    <div className="flex items-baseline justify-between gap-2 border-b-2 border-dashed border-arcade-line py-1">
-      <span className="text-[12px] text-arcade-dim">{k}</span>
-      <span className={`font-pixel text-[11px] tabular-nums ${color}`}>{v}</span>
+    <div className="flex items-baseline justify-between gap-3 border-b border-arcade-line/40 py-1.5 last:border-0">
+      <dt className="text-[13px] text-arcade-dim">{k}</dt>
+      <dd className={`text-sm font-semibold tabular-nums ${color}`}>{v}</dd>
     </div>
   );
 }
@@ -134,17 +135,19 @@ export default function BattleReceipt({ state }: { state: AppState }) {
   };
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-2">
-        <h3 className="font-pixel text-xs text-neon-yellow">🧾 {t(lang, "receipt.title")}</h3>
-        <span className={`chip ml-auto ${stats.defeated ? "text-neon-lime" : "text-neon-cyan"}`}>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 pr-9">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-neon-yellow">
+          <IconReceipt /> {t(lang, "quest.receipt")}
+        </h3>
+        <span className="tag" data-tone={stats.defeated ? "lime" : "cyan"}>
           {stats.defeated ? t(lang, "receipt.defeated") : t(lang, "receipt.inProgress")}
         </span>
       </div>
-      <p className="text-[12px] text-arcade-dim">
-        {stats.bossName} · LV {stats.bossLevel} · {stats.fromDate} → {stats.toDate}
+      <p className="text-[13px] text-arcade-mute">
+        {stats.bossName} · Lv {stats.bossLevel} · {stats.fromDate} → {stats.toDate}
       </p>
-      <div>
+      <dl>
         <Row k={t(lang, "receipt.totalDmg")} v={stats.totalDamage.toLocaleString("en-IN")} color="text-neon-red" />
         <Row k={t(lang, "receipt.kg")} v={`${stats.kgLifted.toLocaleString("en-IN")} kg`} color="text-arcade-ink" />
         <Row k={t(lang, "receipt.burn")} v={stats.burnDamage.toLocaleString("en-IN")} color="text-neon-orange" />
@@ -152,9 +155,9 @@ export default function BattleReceipt({ state }: { state: AppState }) {
         <Row k={t(lang, "receipt.sets")} v={String(stats.sets)} color="text-neon-lime" />
         <Row k={t(lang, "receipt.momentum")} v={`${stats.momentumScore}% · ${stats.momentumMultiplier.toFixed(2)}x`} color="text-neon-yellow" />
         <Row k={t(lang, "receipt.bossLeft")} v={`${stats.hpLeft} / ${stats.maxHp}`} color="text-neon-purple" />
-      </div>
-      <button type="button" className="pixel-btn" data-tone="yellow" onClick={download} disabled={busy}>
-        ⬇ {t(lang, "receipt.download")}
+      </dl>
+      <button type="button" className="btn btn-primary btn-sm" onClick={download} disabled={busy}>
+        <IconDownload className="h-3.5 w-3.5" /> {t(lang, "receipt.download")}
       </button>
     </div>
   );

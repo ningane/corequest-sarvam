@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { calculatePlatesPerSide, formatKg, loadedTotal } from "../../state/gameMath";
 import type { AppState } from "../../state/types";
+import { IconDisc } from "../icons";
 
 const PLATE_STYLE: Record<string, { color: string; h: number; w: number }> = {
   "20": { color: "#2f6bff", h: 56, w: 9 },
@@ -33,17 +34,22 @@ export default function PlateMath({ state, data }: { state: AppState; data: Reco
     let x = dir === 1 ? 180 : 80;
     return plates.map((p, i) => {
       const s = PLATE_STYLE[String(p)];
-      const rect = <rect key={`${dir}-${i}`} x={dir === 1 ? x : x - s.w} y={40 - s.h / 2} width={s.w} height={s.h} fill={s.color} stroke="#000" strokeWidth={1} />;
+      const rect = (
+        <rect key={`${dir}-${i}`} x={dir === 1 ? x : x - s.w} y={40 - s.h / 2} width={s.w} height={s.h} rx={1.5} fill={s.color} stroke="#07071a" strokeWidth={1} />
+      );
       x += dir * (s.w + 2);
       return rect;
     });
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-pixel text-xs text-neon-yellow">🏋 {t(lang, "plate.title")}</h3>
-        <label className="ml-auto flex items-center gap-1 text-sm">
+    <div className="space-y-4">
+      <h3 className="flex items-center gap-2 pr-9 text-sm font-semibold text-neon-yellow">
+        <IconDisc /> {t(lang, "plate.title")}
+      </h3>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <label className="flex items-center gap-2 text-sm text-arcade-dim">
           {t(lang, "plate.target")}
           <input
             type="number"
@@ -53,27 +59,27 @@ export default function PlateMath({ state, data }: { state: AppState; data: Reco
             step={2.5}
             value={target}
             onChange={(e) => setTarget(Math.max(0, Math.min(500, Number(e.target.value) || 0)))}
-            className="pixel-input w-24 py-1"
+            className="input h-9 w-24 px-2.5 tabular-nums"
             aria-label={t(lang, "plate.target")}
           />
           kg
         </label>
-        <div className="flex" role="group" aria-label={t(lang, "plate.bar")}>
+        <div className="seg seg-sm ml-auto" role="group" aria-label={t(lang, "plate.bar")}>
           {[20, 15].map((b) => (
-            <button key={b} type="button" className="pixel-btn" data-tone="yellow" aria-pressed={bar === b} onClick={() => setBar(b)}>
+            <button key={b} type="button" aria-pressed={bar === b} onClick={() => setBar(b)}>
               {t(lang, "plate.bar")} {b}
             </button>
           ))}
         </div>
       </div>
 
-      <svg viewBox="-40 0 340 80" className="h-auto w-full" shapeRendering="crispEdges" role="img" aria-label={`${formatKg(loaded)} kg`}>
-        <rect x={-20} y={37} width={300} height={6} fill="#9aa0bf" stroke="#000" />
-        <rect x={80} y={33} width={8} height={14} fill="#5d6390" stroke="#000" />
-        <rect x={172} y={33} width={8} height={14} fill="#5d6390" stroke="#000" />
+      <svg viewBox="-40 0 340 80" className="h-auto w-full" role="img" aria-label={`${formatKg(loaded)} kg`}>
+        <rect x={-20} y={37} width={300} height={6} rx={3} fill="#8d93b8" />
+        <rect x={80} y={33} width={8} height={14} rx={1.5} fill="#5d6390" />
+        <rect x={172} y={33} width={8} height={14} rx={1.5} fill="#5d6390" />
         {side(-1)}
         {side(1)}
-        <text x={130} y={14} textAnchor="middle" fill="#ecebff" fontSize={9} fontFamily="Press Start 2P, monospace">
+        <text x={130} y={16} textAnchor="middle" fill="#ecebff" fontSize={11} fontWeight={600} fontFamily="Inter, system-ui, sans-serif">
           {formatKg(loaded)} kg
         </text>
       </svg>
@@ -81,7 +87,7 @@ export default function PlateMath({ state, data }: { state: AppState; data: Reco
       <p className="text-sm">
         {plates.length ? (
           <>
-            <span className="font-bold text-neon-yellow">{plates.map(formatKg).join(" + ")} kg</span> {t(lang, "plate.perSide")} ·{" "}
+            <span className="font-semibold text-neon-yellow">{plates.map(formatKg).join(" + ")} kg</span> {t(lang, "plate.perSide")} ·{" "}
             <span className="text-arcade-dim">
               {t(lang, "plate.bar")} {bar} kg
             </span>
@@ -90,7 +96,7 @@ export default function PlateMath({ state, data }: { state: AppState; data: Reco
           <span className="text-neon-lime">{t(lang, "plate.justBar")}</span>
         )}
       </p>
-      {!exact && target > bar && <p className="text-[12px] text-neon-orange">{t(lang, "plate.closest", { kg: formatKg(loaded) })}</p>}
+      {!exact && target > bar && <p className="text-[13px] text-neon-orange">{t(lang, "plate.closest", { kg: formatKg(loaded) })}</p>}
     </div>
   );
 }

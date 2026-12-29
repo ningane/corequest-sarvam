@@ -4,6 +4,8 @@ import { localResponse } from "../state/engine";
 import { gameStore } from "../state/store";
 import type { AppState, Readiness } from "../state/types";
 import { SORE_TAGS } from "../state/vocab";
+import { IconPlus, IconX } from "./icons";
+import Tip from "./Tip";
 
 const LEVELS: Array<{ id: Readiness; tone: string }> = [
   { id: "cooked", tone: "red" },
@@ -11,6 +13,7 @@ const LEVELS: Array<{ id: Readiness; tone: string }> = [
   { id: "locked_in", tone: "lime" },
 ];
 
+/** 2-second check-in: readiness + optional sore spots (lowers loads, joint-friendly swaps). */
 export default function ReadinessBar({ state }: { state: AppState }) {
   const lang = state.profile.language;
   const { readiness, soreMuscles, checkedIn } = state.session;
@@ -27,52 +30,41 @@ export default function ReadinessBar({ state }: { state: AppState }) {
   const reduced = readiness === "cooked" || soreMuscles.length > 0;
 
   return (
-    <section className="pixel-box px-3 py-2" data-edge={checkedIn ? "lime" : "yellow"} aria-label={t(lang, "ready.title")}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className={`font-pixel text-[10px] ${checkedIn ? "text-neon-lime" : "text-neon-yellow blink"}`}>{t(lang, "ready.title")}:</span>
-        <div className="flex" role="radiogroup" aria-label={t(lang, "ready.title")}>
+    <div data-tour="checkin">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Tip content={t(lang, "tip.checkin")} tapToggle>
+          <button type="button" className="tip-label inline-flex items-center gap-2 text-sm font-medium text-arcade-dim">
+            {!checkedIn && <span className="h-2 w-2 rounded-full bg-neon-yellow" aria-hidden="true" />}
+            {t(lang, "ready.title")}
+          </button>
+        </Tip>
+        <div className="seg" role="group" aria-label={t(lang, "ready.title")}>
           {LEVELS.map((l) => (
-            <button
-              key={l.id}
-              type="button"
-              role="radio"
-              aria-checked={checkedIn && readiness === l.id}
-              aria-pressed={checkedIn && readiness === l.id}
-              className="pixel-btn"
-              data-tone={l.tone}
-              onClick={() => apply(l.id, soreMuscles)}
-            >
+            <button key={l.id} type="button" data-tone={l.tone} aria-pressed={checkedIn && readiness === l.id} onClick={() => apply(l.id, soreMuscles)}>
               {t(lang, `ready.${l.id}`)}
             </button>
           ))}
         </div>
-        <span className="ml-1 font-pixel text-[10px] text-arcade-dim">{t(lang, "ready.sore")}</span>
+        <button type="button" className="btn btn-ghost btn-sm" aria-expanded={tagsOpen} onClick={() => setTagsOpen((o) => !o)}>
+          <IconPlus /> {t(lang, "ready.addTag")}
+        </button>
         {soreMuscles.map((s) => (
-          <button key={s} type="button" className="chip text-neon-orange hover:text-neon-red" onClick={() => toggleSore(s)} title="✕">
-            {soreLabel(lang, s)} ✕
+          <button key={s} type="button" className="tag hover:brightness-125" data-tone="orange" onClick={() => toggleSore(s)} aria-label={`${soreLabel(lang, s)} ✕`}>
+            {soreLabel(lang, s)}
+            <IconX className="h-3 w-3" />
           </button>
         ))}
-        <button type="button" className="pixel-btn" aria-expanded={tagsOpen} onClick={() => setTagsOpen((o) => !o)}>
-          {t(lang, "ready.addTag")}
-        </button>
-        {reduced && <span className="text-[11px] text-neon-lime">{t(lang, "ready.loadNote")}</span>}
       </div>
+      {reduced && <p className="mt-2 text-xs text-neon-lime">{t(lang, "ready.loadNote")}</p>}
       {tagsOpen && (
-        <div className="mt-2 flex flex-wrap gap-1">
+        <div className="mt-3 flex flex-wrap gap-1.5">
           {SORE_TAGS.map((tag) => (
-            <button
-              key={tag.id}
-              type="button"
-              className="pixel-btn"
-              data-tone="red"
-              aria-pressed={soreMuscles.includes(tag.id)}
-              onClick={() => toggleSore(tag.id)}
-            >
+            <button key={tag.id} type="button" className="choice" aria-pressed={soreMuscles.includes(tag.id)} onClick={() => toggleSore(tag.id)}>
               {soreLabel(lang, tag.id)}
             </button>
           ))}
         </div>
       )}
-    </section>
+    </div>
   );
 }

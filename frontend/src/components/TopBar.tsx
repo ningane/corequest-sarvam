@@ -1,103 +1,84 @@
 import { LANG_LABELS, t } from "../i18n";
-import { localResponse } from "../state/engine";
-import { msg } from "../state/messages";
 import { gameStore } from "../state/store";
-import type { AppState, LangCode, Persona } from "../state/types";
+import type { AppState, LangCode } from "../state/types";
+import { IconCalendar, IconHelp } from "./icons";
+import SettingsMenu from "./SettingsMenu";
+import Tip from "./Tip";
 
 export type AiStatus = "checking" | "online" | "nokey" | "offline";
 
 const LANGS: LangCode[] = ["en-IN", "hi-IN", "te-IN"];
-const PERSONAS: Persona[] = ["gen_z", "anime_sensei", "science_bro"];
+const LANG_NAMES: Record<LangCode, string> = { "en-IN": "English", "hi-IN": "हिंदी", "te-IN": "తెలుగు" };
 
 interface Props {
   state: AppState;
   status: AiStatus;
   onOpenPlan: () => void;
+  onOpenTour: () => void;
   onRetryStatus: () => void;
 }
 
-export default function TopBar({ state, status, onOpenPlan, onRetryStatus }: Props) {
+export default function TopBar({ state, status, onOpenPlan, onOpenTour, onRetryStatus }: Props) {
   const lang = state.profile.language;
-  const mode = state.session.locationMode;
-  const persona = state.profile.persona;
-  const nextPersona = PERSONAS[(PERSONAS.indexOf(persona) + 1) % PERSONAS.length];
 
-  const setMode = (m: "gym" | "room") => {
-    if (m === mode) return;
-    gameStore.applyResponse(localResponse([{ type: "TOGGLE_LOCATION_MODE", mode: m }], { coachReply: msg(m === "room" ? "coach.room" : "coach.gym") }));
-  };
-
-  const statusColor =
-    status === "online" ? "bg-neon-lime" : status === "checking" ? "bg-neon-yellow blink" : status === "nokey" ? "bg-neon-orange" : "bg-neon-red";
+  const dot =
+    status === "online" ? "bg-neon-lime" : status === "checking" ? "bg-neon-yellow pulse-soft" : status === "nokey" ? "bg-neon-orange" : "bg-neon-red";
   const statusText =
-    status === "online" ? t(lang, "status.online") : status === "checking" ? t(lang, "status.checking") : status === "nokey" ? t(lang, "status.nokey") : t(lang, "status.offline");
+    status === "online"
+      ? t(lang, "status.online")
+      : status === "checking"
+        ? t(lang, "status.checking")
+        : status === "nokey"
+          ? t(lang, "status.nokey")
+          : t(lang, "status.offline");
+  const shortText = status === "online" || status === "checking" ? statusText : t(lang, "status.short.local");
+  const statusTip = status === "online" ? t(lang, "status.onlineHint") : status === "checking" ? statusText : `${statusText}. ${t(lang, "status.retryHint")}`;
 
   return (
-    <header className="pixel-box flex flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2" data-edge="cyan">
-      <div className="mr-auto flex min-w-0 items-center gap-3">
-        <span className="font-pixel text-sm text-neon-cyan sm:text-base" style={{ textShadow: "3px 3px 0 #ff3d81" }}>
+    <header className="sticky top-0 z-30 border-b border-arcade-line/40 bg-arcade-bg/80 backdrop-blur-md">
+      <div className="mx-auto flex h-14 max-w-6xl items-center gap-1.5 px-3 sm:gap-2 sm:px-5">
+        <span className="font-pixel text-[11px] text-neon-cyan sm:text-[13px]" style={{ textShadow: "2px 2px 0 #ff3d81" }}>
           COREQUEST
         </span>
-        <button
-          type="button"
-          onClick={onRetryStatus}
-          className="flex min-w-0 items-center gap-1.5 text-left text-[11px] text-arcade-dim hover:text-arcade-ink"
-          title={statusText}
-          aria-label={statusText}
-        >
-          <span className={`inline-block h-2.5 w-2.5 shrink-0 ${statusColor}`} />
-          <span className="hidden max-w-[22ch] truncate md:inline">{statusText}</span>
-        </button>
-      </div>
-
-      <div className="flex items-center" role="group" aria-label="Gym or room mode">
-        <button type="button" className="pixel-btn" data-tone="cyan" aria-pressed={mode === "gym"} onClick={() => setMode("gym")}>
-          {t(lang, "top.gym")}
-        </button>
-        <button type="button" className="pixel-btn" data-tone="cyan" aria-pressed={mode === "room"} onClick={() => setMode("room")}>
-          {t(lang, "top.room")}
-        </button>
-      </div>
-
-      <div className="flex items-center" role="group" aria-label={t(lang, "top.language")}>
-        {LANGS.map((l) => (
+        <Tip content={statusTip} describe={false} side="bottom">
           <button
-            key={l}
             type="button"
-            className="pixel-btn"
-            data-tone="pink"
-            aria-pressed={lang === l}
-            onClick={() => gameStore.setLanguage(l)}
-            lang={l}
+            onClick={onRetryStatus}
+            aria-label={statusText}
+            className="flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-arcade-dim transition hover:bg-white/5 hover:text-arcade-ink"
           >
-            {LANG_LABELS[l]}
+            <span className={`h-2 w-2 rounded-full ${dot}`} />
+            <span className="hidden md:inline">{shortText}</span>
           </button>
-        ))}
+        </Tip>
+
+        <div className="ml-auto flex items-center gap-1 sm:gap-1.5" data-tour="top">
+          <div className="seg seg-sm" role="group" aria-label={t(lang, "top.language")}>
+            {LANGS.map((l) => (
+              <Tip key={l} content={LANG_NAMES[l]} describe={false} side="bottom">
+                <button type="button" aria-pressed={lang === l} onClick={() => gameStore.setLanguage(l)} lang={l}>
+                  {LANG_LABELS[l]}
+                </button>
+              </Tip>
+            ))}
+          </div>
+
+          <Tip content={t(lang, "tip.plan")} describe={false} side="bottom" className="hidden sm:inline-flex">
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenPlan} aria-label={t(lang, "top.plan")}>
+              <IconCalendar />
+              <span>{t(lang, "top.plan")}</span>
+            </button>
+          </Tip>
+
+          <Tip content={t(lang, "top.help")} describe={false} side="bottom">
+            <button type="button" className="btn btn-ghost btn-sm btn-icon" onClick={onOpenTour} aria-label={t(lang, "top.help")}>
+              <IconHelp />
+            </button>
+          </Tip>
+
+          <SettingsMenu state={state} onOpenPlan={onOpenPlan} onReplayTour={onOpenTour} />
+        </div>
       </div>
-
-      <button
-        type="button"
-        className="pixel-btn"
-        data-tone="purple"
-        onClick={() => gameStore.setPersona(nextPersona)}
-        title={`${t(lang, "top.coach")}: ${t(lang, `persona.${nextPersona}`)}`}
-      >
-        {t(lang, `persona.${persona}`)} ▸
-      </button>
-
-      <button
-        type="button"
-        className="pixel-btn"
-        data-tone="yellow"
-        aria-pressed={state.profile.audioEnabled}
-        onClick={() => gameStore.toggleAudio()}
-      >
-        {state.profile.audioEnabled ? t(lang, "top.voiceOn") : t(lang, "top.voiceOff")}
-      </button>
-
-      <button type="button" className="pixel-btn" data-tone="lime" onClick={onOpenPlan}>
-        {t(lang, "top.plan")}
-      </button>
     </header>
   );
 }

@@ -3,6 +3,7 @@ import { localResponse } from "../../state/engine";
 import { gameStore } from "../../state/store";
 import type { AppState } from "../../state/types";
 import { MUSCLE_GROUPS } from "../../state/vocab";
+import { IconCalendar, IconCheck } from "../icons";
 
 const MONDAY_FIRST = [1, 2, 3, 4, 5, 6, 0];
 const WEAK_OPTIONS = MUSCLE_GROUPS.filter((m) => m !== "cardio");
@@ -24,20 +25,21 @@ export default function ScheduleEditor({ state }: { state: AppState }) {
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center gap-2">
-        <h3 className="font-pixel text-xs text-neon-purple">📅 {t(lang, "sched.title")}</h3>
-        <span className="ml-auto text-[12px] text-arcade-dim">{t(lang, "sched.trainingDays", { n: 7 - free.length })}</span>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 pr-9">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-neon-purple">
+          <IconCalendar /> {t(lang, "sched.title")}
+        </h3>
+        <span className="text-xs text-arcade-mute">{t(lang, "sched.trainingDays", { n: 7 - free.length })}</span>
       </div>
       <div>
-        <p className="mb-1 text-[12px] text-arcade-dim">{t(lang, "sched.freeDays")}</p>
-        <div className="flex flex-wrap" role="group" aria-label={t(lang, "sched.freeDays")}>
+        <p className="label mb-2">{t(lang, "sched.freeDays")}</p>
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label={t(lang, "sched.freeDays")}>
           {MONDAY_FIRST.map((d) => (
             <button
               key={d}
               type="button"
-              className="pixel-btn w-10 text-center"
-              data-tone="purple"
+              className="choice h-9 w-10 justify-center px-0"
               aria-pressed={free.includes(d)}
               onClick={() => toggleDay(d)}
               lang={lang}
@@ -48,17 +50,17 @@ export default function ScheduleEditor({ state }: { state: AppState }) {
         </div>
       </div>
       <div>
-        <p className="mb-1 text-[12px] text-arcade-dim">{t(lang, "sched.weak")}</p>
-        <div className="flex flex-wrap">
+        <p className="label mb-2">{t(lang, "sched.weak")}</p>
+        <div className="flex flex-wrap gap-1.5">
           {WEAK_OPTIONS.map((m) => (
-            <button key={m} type="button" className="pixel-btn" data-tone="lime" aria-pressed={weak.includes(m)} onClick={() => toggleWeak(m)}>
+            <button key={m} type="button" className="choice" aria-pressed={weak.includes(m)} onClick={() => toggleWeak(m)}>
               {muscleLabel(lang, m)}
             </button>
           ))}
         </div>
       </div>
-      <button type="button" className="pixel-btn" data-tone="cyan" onClick={() => gameStore.setWidget(null)}>
-        {t(lang, "sched.ok")}
+      <button type="button" className="btn btn-primary btn-sm" onClick={() => gameStore.setWidget(null)}>
+        <IconCheck className="h-3.5 w-3.5" /> {t(lang, "sched.ok")}
       </button>
     </div>
   );

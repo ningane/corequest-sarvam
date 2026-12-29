@@ -4,7 +4,7 @@
 
 **▶ Live demo: https://corequest-sarvam.vercel.app** (no login; opens straight into a mid-week boss fight)
 
-CoreQuest is a single-screen retro pixel-art gym RPG with a multilingual AI coach (English, Hindi, Telugu). Your real workouts deal damage to a weekly pixel Boss, meals refill your stamina, and one zero-dropdown command bar (text, plus optional voice and camera) runs the whole app. It adapts live to mixed goals, crowded gyms, sore joints and tired days, and it is powered end to end by Sarvam AI within a **≤1,000-token budget per turn**.
+CoreQuest is a single-screen gym RPG with a multilingual AI coach (English, Hindi, Telugu): a calm, minimal dark UI, with pixel art saved for the game moments (the Boss, damage numbers, crits). Your real workouts deal damage to a weekly pixel Boss, meals refill your stamina, and one zero-dropdown command bar (text, plus optional voice and camera) runs the whole app. It adapts live to mixed goals, crowded gyms, sore joints and tired days, and it is powered end to end by Sarvam AI within a **≤1,000-token budget per turn**.
 
 There is no login wall. The first load drops you into a pre-seeded mid-week battle: the Boss is at 68% HP, Momentum is at 76%, and Ghost Rival records are already set.
 
@@ -22,7 +22,7 @@ There is no login wall. The first load drops you into a pre-seeded mid-week batt
   - Planned free days are protected.
   - A missed scheduled day decays gently (it never resets to 0) and the Boss heals a little.
   - **Zero-Energy Shield Mode** shrinks the day to a 5-minute quest and raises a Freeze Shield.
-  - **Sim: Miss 2 Days** demos all of this in 10 seconds.
+  - **Settings → Simulate 2 missed days** demos all of this in 10 seconds.
 - **Goal-aware Stamina Potions.** A Lean potion for protein-dense meals on fat-loss goals, a Power potion for 20 g+ of protein on muscle or strength goals.
 - **Zero-dropdown AI control.**
   - Multi-action logging: "3x8 incline db 20kg tough, also ate 200g paneer".
@@ -30,8 +30,9 @@ There is no login wall. The first load drops you into a pre-seeded mid-week batt
   - Gym-chaos swaps: "bench khali ledu bro, cables matrame unnay, shoulder tight ga undi".
   - Goal and schedule changes, plus on-demand widgets: Plate Math, Timed Hold, Schedule Editor, Battle Receipt.
   - Every turn applies instantly and comes with a **1-tap Undo** (10-step stack).
-- **Beginner-friendly Quest Card.** Shows the target, Ghost Rival, starter weight advice, and 3 tiny cues (Setup, Move, Avoid). A **Watch Form (Shorts)** button builds the YouTube search link from the canonical English name, so it never breaks.
+- **Beginner-friendly Quest Card.** Shows the target, Ghost Rival, starter weight advice, and 3 tiny cues (Setup, Move, Avoid). A **Watch form** button builds the YouTube Shorts search link from the canonical English name, so it never breaks.
 - **1-tap Gym/Room toggle and a 2-second soreness check-in.** "Cooked" or a sore joint lowers loads by 15% (without compounding), swaps harsh joint angles, and grants a Recovery Buff.
+- **Built for first-timers.** A 7-step spotlight tour (in English, Hindi or Telugu) runs on the first visit and can be replayed from the **?** button. Every underlined stat explains itself on hover or tap, and clickable example commands sit under the command bar until you send your first message.
 - **Trilingual.** The static UI ships in en-IN, hi-IN and te-IN. Dynamic cards are translated live by Mayura and cached. Coach replies use native Devanagari or Telugu script with English gym words, which also gives Bulbul crisp TTS.
 - **Live "Powered by Sarvam" telemetry pill.** Shows the models used, per-model latency, tokens, cached tokens and the fast-path flag for every turn.
 - **Never crashes offline.** If the backend is down or `SARVAM_API_KEY` is missing, a deterministic local engine still understands common logs ("3x8 bench 40kg", "12 min walk", "200g paneer", "undo", "how do I load 65kg?"). Every RPG mechanic keeps working.
@@ -112,10 +113,10 @@ It prints the latency and tokens for each step and exits with code 1 if any chec
 **Manual 60-second demo in the browser:**
 1. Type `3x8 incline db 20kg tough, also ate 200g paneer`. You should see a PR crit, a Lean Stamina Potion, the Aura timer, and the telemetry pill showing Prism → 105B-Conv.
 2. Type `how do I load 65kg?`. Plate Math appears with **fast path · 0 LLM tokens**.
-3. Tap **HI** or **TE**. Mayura localizes the card.
-4. Tap **Machine Taken!**. You get a live swap and the Shorts button updates.
-5. Tap **Sim: Miss 2 Days**, then **Zero-Energy**, then **Sim** again. The shield blocks the decay.
-6. Turn **Voice: ON** and ask a question to hear Bulbul.
+3. Tap **हि** or **తె**. Mayura localizes the card.
+4. Tap **Machine taken**. You get a live swap and the Watch form link updates.
+5. Open **Settings** (the sliders icon) → **Simulate 2 missed days**, then tap **Zero-Energy**, then simulate again. The shield blocks the decay.
+6. Turn on **Settings → Voice replies** and ask a question to hear Bulbul.
 
 ### Tests
 ```bat
@@ -125,8 +126,8 @@ cd ..\backend
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 .venv\Scripts\python -m pytest -q tests
 ```
-- **Frontend:** 50 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend.
-- **Backend:** 24 tests, all Sarvam calls faked, so no key or network is needed.
+- **Frontend:** 53 tests. Game math, the engine, the offline parser, the planner, and full-app jsdom integration tests against a mocked backend (including the first-run tour, tooltips and example commands).
+- **Backend:** 25 tests, all Sarvam calls faked, so no key or network is needed.
 - **Live:** `backend/smoke_test.py` passes 12/12 against the real Sarvam API, both locally and against the Vercel deployment.
 
 ---

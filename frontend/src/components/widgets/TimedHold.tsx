@@ -5,6 +5,7 @@ import { t } from "../../i18n";
 import { localResponse } from "../../state/engine";
 import { gameStore } from "../../state/store";
 import type { AppState } from "../../state/types";
+import { IconPause, IconPlay, IconReset, IconTimer } from "../icons";
 
 const REST_BETWEEN = 15;
 type Phase = "ready" | "hold" | "rest" | "done";
@@ -70,37 +71,40 @@ export default function TimedHold({ state, data }: { state: AppState; data: Reco
 
   const pct = Math.min(100, Math.max(0, ((phaseLen - left) / phaseLen) * 100));
   const label = phase === "hold" ? t(lang, "hold.holdNow") : phase === "rest" ? t(lang, "hold.rest") : phase === "done" ? t(lang, "hold.done") : "";
+  const color = phase === "rest" ? "text-neon-cyan" : phase === "hold" ? "text-neon-lime" : "text-arcade-ink";
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="font-pixel text-xs text-neon-lime">⏱ {t(lang, "hold.title")}</h3>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 pr-9">
+        <h3 className="flex items-center gap-2 text-sm font-semibold text-neon-lime">
+          <IconTimer /> {t(lang, "hold.title")}
+        </h3>
         <span className="text-sm text-arcade-dim">{name}</span>
-        <span className="ml-auto font-pixel text-[10px]">{t(lang, "hold.set", { i: Math.min(done + (phase === "done" ? 0 : 1), sets), n: sets })}</span>
-      </div>
-      <div className="flex items-center gap-3">
-        <span className={`font-pixel text-3xl tabular-nums ${phase === "hold" ? "text-neon-lime" : phase === "rest" ? "text-neon-cyan" : "text-arcade-ink"}`}>
-          {Math.ceil(left)}s
+        <span className="ml-auto text-xs font-medium tabular-nums text-arcade-mute">
+          {t(lang, "hold.set", { i: Math.min(done + (phase === "done" ? 0 : 1), sets), n: sets })}
         </span>
-        <span className={`font-pixel text-xs ${phase === "hold" ? "blink text-neon-lime" : "text-arcade-dim"}`}>{label}</span>
       </div>
-      <div className="gauge" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)}>
-        <div className="fill" style={{ width: `${pct}%`, background: phase === "rest" ? "var(--color-neon-cyan)" : "var(--color-neon-lime)", transition: "width 100ms linear" }} />
+      <div className="flex items-baseline gap-3">
+        <span className={`text-4xl font-semibold tabular-nums ${color}`}>{Math.ceil(left)}s</span>
+        <span className={`text-sm font-medium ${phase === "hold" ? "pulse-soft text-neon-lime" : "text-arcade-dim"}`}>{label}</span>
       </div>
-      <div className="flex flex-wrap gap-1">
+      <div className="meter lg" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct)} aria-label={t(lang, "hold.title")}>
+        <div className="fill live" style={{ width: `${pct}%`, background: phase === "rest" ? "var(--color-neon-cyan)" : "var(--color-neon-lime)" }} />
+      </div>
+      <div className="flex flex-wrap gap-2">
         {running ? (
-          <button type="button" className="pixel-btn" data-tone="yellow" onClick={pause}>
-            {t(lang, "hold.pause")}
+          <button type="button" className="btn btn-sm" onClick={pause}>
+            <IconPause className="h-3.5 w-3.5" /> {t(lang, "hold.pause")}
           </button>
         ) : (
-          <button type="button" className="pixel-btn" data-tone="lime" onClick={start}>
-            ▶ {t(lang, "hold.start")}
+          <button type="button" className="btn btn-primary btn-sm" onClick={start}>
+            <IconPlay className="h-3.5 w-3.5" /> {t(lang, "hold.start")}
           </button>
         )}
-        <button type="button" className="pixel-btn" onClick={reset}>
-          {t(lang, "hold.reset")}
+        <button type="button" className="btn btn-ghost btn-sm" onClick={reset}>
+          <IconReset className="h-3.5 w-3.5" /> {t(lang, "hold.reset")}
         </button>
-        <button type="button" className="pixel-btn" data-tone="pink" disabled={done < 1} onClick={log}>
+        <button type="button" className="btn btn-sm ml-auto" disabled={done < 1} onClick={log}>
           {t(lang, "hold.log", { n: done, s: seconds })}
         </button>
       </div>

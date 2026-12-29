@@ -5,12 +5,13 @@ import ActiveQuestCard from "./components/ActiveQuestCard";
 import AddCustomModal from "./components/AddCustomModal";
 import BossArena from "./components/BossArena";
 import CommandBar, { type BusyState, type Chip, type Notice } from "./components/CommandBar";
-import ReadinessBar from "./components/ReadinessBar";
 import SetupModal from "./components/SetupModal";
 import TopBar, { type AiStatus } from "./components/TopBar";
+import Tour from "./components/Tour";
 import WidgetSlot from "./components/WidgetSlot";
 import { t } from "./i18n";
 import { compressImage, MediaUnsupportedError, useRecorder } from "./media";
+import { HINTS_KEY, readFlag, TOUR_KEY, writeFlag } from "./onboarding";
 import { parseLocalCommand } from "./state/localParser";
 import { exercisesPerSession, generateOfflinePlan, planCatalog, planFromAi } from "./state/planner";
 import { gameStore, useGameState } from "./state/store";
@@ -26,6 +27,9 @@ export default function App() {
   const [busy, setBusy] = useState<BusyState>("idle");
   const [status, setStatus] = useState<AiStatus>("checking");
   const [planBusy, setPlanBusy] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+  const [hintsSeen, setHintsSeen] = useState(() => readFlag(HINTS_KEY));
+  const composerRef = useRef<HTMLDivElement>(null);
   const statusRef = useRef<AiStatus>("checking");
   statusRef.current = status;
   const { translating, failed: translationFailed } = useCardTranslations(state, status === "online");
@@ -33,6 +37,26 @@ export default function App() {
   useEffect(() => {
     document.documentElement.lang = lang;
   }, [lang]);
+
+  // First visit: a short guided tour (replayable from ? and the settings menu).
+  useEffect(() => {
+    if (readFlag(TOUR_KEY)) return;
+    const id = window.setTimeout(() => setTourOpen(true), 700);
+    return () => window.clearTimeout(id);
+  }, []);
+  const closeTour = useCallback(() => {
+    writeFlag(TOUR_KEY);
+    setTourOpen(false);
+  }, []);
+
+  // Phones: the coach panel is pinned to the bottom; keep the page clear of it.
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => document.documentElement.style.setProperty("--composer-h", `${Math.ceil(el.getBoundingClientRect().height)}px`));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // New calendar day while the tab stays open (or when the user comes back).
   useEffect(() => {
@@ -196,8 +220,7 @@ export default function App() {
     const s = gameStore.getState();
     const active = s.session.todayExercises[s.session.activeExerciseIndex];
     const online = statusRef.current === "online";
-    if (chip === "logSet") gameStore.logActiveSet();
-    else if (chip === "zeroEnergy") gameStore.zeroEnergy();
+    if (chip === "zeroEnergy") gameStore.zeroEnergy();
     else if (chip === "machineTaken") {
       if (online && active) void send(t("en-IN", "cmd.machineTakenPrompt", { name: active.englishName }));
       else gameStore.machineTaken();
@@ -248,50 +271,62 @@ export default function App() {
     setSetupOpen(false);
   };
 
+  const onSend = (text: string) => {
+    if (!hintsSeen) {
+      writeFlag(HINTS_KEY);
+      setHintsSeen(true);
+    }
+    void send(text);
+  };
+
   return (
-    <div className="mx-auto flex min-h-dvh max-w-[1400px] flex-col gap-1 p-2 pb-72 sm:p-3 sm:pb-72 lg:pb-3">
-      <TopBar state={state} status={status} onOpenPlan={() => setSetupOpen(true)} onRetryStatus={() => void checkHealth()} />
-      <main className="grid flex-1 gap-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
-        <div className="flex min-w-0 flex-col gap-1">
+    <div className="min-h-dvh">
+      <TopBar
+        state={state}
+        status={status}
+        onOpenPlan={() => setSetupOpen(true)}
+        onOpenTour={() => setTourOpen(true)}
+        onRetryStatus={() => void checkHealth()}
+      />
+      <main className="app-main mx-auto grid max-w-6xl gap-4 px-3 pt-4 sm:px-5 lg:grid-cols-[minmax(0,1fr)_400px] lg:items-start lg:gap-5 lg:pb-10 xl:grid-cols-[minmax(0,1fr)_440px]">
+        <div className="flex min-w-0 flex-col gap-4">
           <BossArena state={state} />
-          <ReadinessBar state={state} />
           <ActiveQuestCard state={state} translating={translating} translationFailed={translationFailed} onAddCustom={() => setCustomOpen(true)} />
         </div>
-        <div className="flex min-w-0 flex-col gap-1 lg:sticky lg:top-2 lg:self-start">
-          <WidgetSlot state={state} />
-          <div className="fixed inset-x-0 bottom-0 z-40 border-t-4 border-arcade-line bg-arcade-bg/95 px-1 pb-1 lg:static lg:border-0 lg:bg-transparent lg:p-0">
-            <CommandBar
-              state={state}
-              status={status}
-              busy={busy}
-              recordingSeconds={recorder.seconds}
-              notice={notice}
-              canUndo={gameStore.canUndo()}
-              onSend={(text) => void send(text)}
-              onChip={onChip}
-              onPhoto={(f) => void onPhoto(f)}
-              onMicToggle={() => void onMicToggle()}
-              onUndo={() => gameStore.undo()}
-              onDismissNotice={() => setNotice(null)}
-            />
+        <aside className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-[4.5rem]">
+          <div aria-live="polite" className="empty:hidden">
+            <WidgetSlot state={state} />
           </div>
-        </div>
+          <div
+            ref={composerRef}
+            className="fixed inset-x-0 bottom-0 z-40 border-t border-arcade-line/50 bg-arcade-bg/90 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur-md sm:px-5 lg:static lg:rounded-2xl lg:border lg:border-arcade-line/60 lg:bg-arcade-panel/80 lg:p-5 lg:backdrop-blur-none"
+          >
+            <div className="mx-auto max-w-2xl lg:max-w-none">
+              <CommandBar
+                state={state}
+                status={status}
+                busy={busy}
+                recordingSeconds={recorder.seconds}
+                notice={notice}
+                canUndo={gameStore.canUndo()}
+                showExamples={!hintsSeen}
+                onSend={onSend}
+                onChip={onChip}
+                onPhoto={(f) => void onPhoto(f)}
+                onMicToggle={() => void onMicToggle()}
+                onUndo={() => gameStore.undo()}
+                onDismissNotice={() => setNotice(null)}
+              />
+            </div>
+          </div>
+        </aside>
       </main>
 
       {setupOpen && (
-        <SetupModal
-          profile={state.profile}
-          busy={planBusy}
-          error={null}
-          onSubmit={(p) => void submitSetup(p)}
-          onClose={() => setSetupOpen(false)}
-          onReset={() => {
-            gameStore.resetDemo();
-            setSetupOpen(false);
-          }}
-        />
+        <SetupModal profile={state.profile} busy={planBusy} error={null} onSubmit={(p) => void submitSetup(p)} onClose={() => setSetupOpen(false)} />
       )}
       {customOpen && <AddCustomModal state={state} onClose={() => setCustomOpen(false)} />}
+      {tourOpen && !setupOpen && !customOpen && <Tour lang={lang} onClose={closeTour} />}
     </div>
   );
 }

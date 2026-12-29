@@ -17,3 +17,13 @@ export function targetText(q: ExerciseQuest, lang: LangCode): string {
   const kg = q.targetWeightKg ? ` @ ${formatKg(q.targetWeightKg)} kg${q.perHand ? t(lang, "quest.perHand") : ""}` : "";
   return `${q.targetSets} × ${q.targetValue} ${t(lang, "unit.reps")}${kg}`;
 }
+
+/** Target split for the quest stat tile: a big main figure plus a small qualifier. */
+export function targetParts(q: ExerciseQuest, lang: LangCode): { main: string; sub: string } {
+  if (q.metric === "seconds") return { main: `${q.targetSets} × ${q.targetValue}${t(lang, "unit.seconds")}`, sub: t(lang, "quest.holdUnit") };
+  if (q.metric === "minutes") {
+    return { main: `${q.targetSets > 1 ? `${q.targetSets} × ` : ""}${formatKg(q.targetValue)} ${t(lang, "unit.minutes")}`, sub: t(lang, "quest.cardioUnit") };
+  }
+  const kg = q.targetWeightKg ? `${formatKg(q.targetWeightKg)} kg${q.perHand ? t(lang, "quest.perHand") : ""}` : t(lang, "quest.bodyweightLong");
+  return { main: `${q.targetSets} × ${q.targetValue}`, sub: `${t(lang, "unit.reps")} · ${kg}` };
+}

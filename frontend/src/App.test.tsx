@@ -4,6 +4,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { HINTS_KEY, TOUR_KEY } from "./onboarding";
 import { gameStore } from "./state/store";
 
 type Route = (body: Record<string, unknown> | null) => { status?: number; json: unknown };
@@ -36,11 +37,12 @@ const telemetry = (models: string[], fast = false) => ({
 
 function sendCommand(text: string) {
   fireEvent.change(screen.getByLabelText(/Type in English/), { target: { value: text } });
-  fireEvent.click(screen.getByRole("button", { name: "SEND" }));
+  fireEvent.click(screen.getByRole("button", { name: "Send" }));
 }
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem(TOUR_KEY, "1"); // the first-run tour has its own test below
   gameStore.resetDemo();
 });
 
@@ -56,7 +58,7 @@ describe("CoreQuest app", () => {
     }) as unknown as typeof fetch;
     render(<App />);
     expect(screen.getByText("BURNOUT GOLEM")).toBeTruthy();
-    expect(screen.getByText("QUEST 2/4")).toBeTruthy();
+    expect(screen.getByText("2 of 4")).toBeTruthy();
     await waitFor(() => expect(screen.getByLabelText(/Backend offline/)).toBeTruthy());
 
     sendCommand("3x8 incline db 20kg tough");
@@ -68,16 +70,17 @@ describe("CoreQuest app", () => {
     expect(gameStore.getState().boss.currentHp).toBeGreaterThan(hpAfter);
   });
 
-  it("Sim: Miss 2 Days decays momentum and Zero-Energy raises the shield", async () => {
+  it("Simulate 2 missed days decays momentum and Zero-Energy raises the shield", async () => {
     globalThis.fetch = vi.fn(async () => {
       throw new TypeError("offline");
     }) as unknown as typeof fetch;
     render(<App />);
-    fireEvent.click(screen.getByRole("button", { name: "Sim: Miss 2 Days" }));
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    fireEvent.click(screen.getByRole("button", { name: /Simulate 2 missed days/ }));
     expect(gameStore.getState().momentum.score).toBe(60);
     fireEvent.click(screen.getByRole("button", { name: "Zero-Energy" }));
     expect(gameStore.getState().boss.freezeShieldActive).toBe(true);
-    expect(screen.getByText(/FREEZE SHIELD · blocks 2 missed day/)).toBeTruthy();
+    expect(screen.getByText(/Freeze shield · blocks 2 missed day/)).toBeTruthy();
   });
 
   it("routes through /api/action and renders the Prism fast-path Plate Math widget + telemetry", async () => {
@@ -96,7 +99,7 @@ describe("CoreQuest app", () => {
     render(<App />);
     await waitFor(() => expect(screen.getByLabelText("AI online")).toBeTruthy());
     sendCommand("how do I load 65kg?");
-    await waitFor(() => expect(screen.getByText(/PLATE MATH/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Plate math" })).toBeTruthy());
     expect(screen.getByText("20 + 2.5 kg")).toBeTruthy();
     expect(screen.getByText(/Prism 44ms/)).toBeTruthy();
     expect(screen.getByText(/fast path · 0 LLM tokens/)).toBeTruthy();
@@ -188,7 +191,7 @@ describe("CoreQuest app", () => {
     fireEvent.click(screen.getByRole("button", { name: "Plan" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: /Lose Fat \+ Get Stronger/ }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "START QUEST ▶" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Start quest/ }));
     await waitFor(() => expect(screen.getByText(/Sarvam built your week!/)).toBeTruthy());
     const s = gameStore.getState();
     expect(s.plan.source).toBe("sarvam");
@@ -218,5 +221,56 @@ describe("AI + deterministic backstop", () => {
     sendCommand("is 3x10 enough for growth?");
     await waitFor(() => expect(gameStore.getState().ui.coachMessage).toBe("3x10 is plenty for growth"));
     expect(gameStore.getState().logs.sets.length).toBe(before);
+  });
+});
+
+describe("first-run help", () => {
+  const offline = () => {
+    globalThis.fetch = vi.fn(async () => {
+      throw new TypeError("offline");
+    }) as unknown as typeof fetch;
+  };
+
+  it("walks first-time visitors through a guided tour, remembers it, and replays it from ?", async () => {
+    localStorage.removeItem(TOUR_KEY);
+    offline();
+    render(<App />);
+    const welcome = await screen.findByRole("dialog", {}, { timeout: 2000 });
+    expect(within(welcome).getByText("Welcome to CoreQuest")).toBeTruthy();
+    fireEvent.click(within(welcome).getByRole("button", { name: /Show me around/ }));
+    expect(screen.getByText("This week's boss")).toBeTruthy();
+    for (let i = 0; i < 10 && !screen.queryByRole("button", { name: "Let's go" }); i++) {
+      fireEvent.click(screen.getByRole("button", { name: /Next/ }));
+    }
+    expect(screen.getByText("Make it yours")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Let's go" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(localStorage.getItem(TOUR_KEY)).toBe("1");
+
+    fireEvent.click(screen.getByRole("button", { name: "Tour & help" }));
+    expect(within(screen.getByRole("dialog")).getByText("Welcome to CoreQuest")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Skip tour" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("explains a stat when its label is tapped, and closes on an outside tap", () => {
+    offline();
+    render(<App />);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Momentum" }));
+    expect(screen.getByRole("tooltip").textContent).toMatch(/consistency/);
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+
+  it("suggests example commands until the first message is sent", () => {
+    offline();
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: "How do I load 65kg?" }));
+    expect((screen.getByLabelText(/Type in English/) as HTMLInputElement).value).toBe("How do I load 65kg?");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(screen.getByRole("heading", { name: "Plate math" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "How do I load 65kg?" })).toBeNull();
+    expect(localStorage.getItem(HINTS_KEY)).toBe("1");
   });
 });
