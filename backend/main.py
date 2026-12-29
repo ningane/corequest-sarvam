@@ -1,0 +1,426 @@
+"""CoreQuest API — thin, stateless FastAPI layer over Sarvam AI.
+
+Endpoints
+  GET  /api/health          key status + model ids (never the key itself)
+  POST /api/action          Prism fast-path router -> Sarvam-105B (or Token Factory vision) -> optional Bulbul TTS
+  POST /api/generate-plan   30-second setup -> Sarvam-105B weekly split JSON
+  POST /api/translate-card  Mayura code-mixed Quest Card translation (hi-IN / te-IN)
+  POST /api/transcribe      Saaras v4 codemix speech-to-text for the mic button
+
+All game state lives in the browser; this server only talks to Sarvam.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import time
+from collections import defaultdict, deque
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
+
+import prompts  # noqa: E402  (after load_dotenv on purpose)
+from sarvam_client import (  # noqa: E402
+    DEFAULT_SPEAKER,
+    MODEL_CHAT,
+    MODEL_PRISM,
+    MODEL_STT,
+    MODEL_TRANSLATE,
+    MODEL_TTS,
+    MODEL_VISION,
+    MODEL_VISION_FALLBACK,
+    SarvamClient,
+    SarvamError,
+    Step,
+)
+from schemas import (  # noqa: E402
+    ActionRequest,
+    CardIn,
+    PlanRequest,
+    StateSummary,
+    TranslateRequest,
+    normalize_plan,
+    normalize_response,
+    parse_llm_json,
+)
+
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+log = logging.getLogger("corequest")
+
+ALLOWED_ORIGINS = [
+    o.strip() for o in os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",") if o.strip()
+]
+RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "60"))
+MAX_IMAGE_CHARS = 1_400_000  # ~1 MB JPEG after base64; the frontend sends <=512px (~60 KB)
+MAX_AUDIO_BYTES = 4 * 1024 * 1024
+TURN_TOKEN_BUDGET = 1000
+LLM_MODELS = {MODEL_CHAT, MODEL_VISION, MODEL_VISION_FALLBACK}
+
+client = SarvamClient(os.getenv("SARVAM_API_KEY"), speaker=os.getenv("BULBUL_SPEAKER", DEFAULT_SPEAKER))
+
+
+# ---------------------------------------------------------------------------
+# Plumbing
+# ---------------------------------------------------------------------------
+def _ms(t0: float) -> int:
+    return int(round((time.perf_counter() - t0) * 1000))
+
+
+def client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+class RateLimiter:
+    """Tiny in-memory sliding window per client IP (protects your Sarvam credits on a public demo)."""
+
+    def __init__(self) -> None:
+        self.hits: dict[str, deque[float]] = defaultdict(deque)
+
+    def check(self, request: Request, bucket: str, per_min: int | None = None) -> None:
+        limit = RATE_LIMIT_PER_MIN if per_min is None else min(per_min, RATE_LIMIT_PER_MIN)
+        if limit <= 0:
+            return
+        key = f"{bucket}:{client_ip(request)}"
+        now = time.monotonic()
+        q = self.hits[key]
+        while q and now - q[0] > 60:
+            q.popleft()
+        if len(q) >= limit:
+            raise HTTPException(status_code=429, detail="Too many requests — slow down for a minute.")
+        q.append(now)
+        if len(self.hits) > 5000:
+            for k in [k for k, v in self.hits.items() if not v]:
+                del self.hits[k]
+
+
+limiter = RateLimiter()
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    log.info("CoreQuest API ready — SARVAM_API_KEY %s", "configured" if client.configured else "MISSING (offline mode)")
+    yield
+    await client.aclose()
+
+
+app = FastAPI(title="CoreQuest API", version="1.0.0", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=ALLOWED_ORIGINS,
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Content-Type"],
+    allow_credentials=False,
+)
+
+
+@app.exception_handler(SarvamError)
+async def _sarvam_error(_: Request, exc: SarvamError) -> JSONResponse:
+    return JSONResponse(status_code=exc.status, content={"error": {"code": exc.code, "message": exc.message, "model": exc.model}})
+
+
+def telemetry(steps: list[Step], t0: float, fast_path: bool) -> dict[str, Any]:
+    return {
+        "modelsUsed": [s.model for s in steps],
+        "latencyMs": _ms(t0),
+        "totalTokens": sum(s.tokens for s in steps),
+        "llmTokens": sum(s.tokens for s in steps if s.model in LLM_MODELS),
+        "cachedTokens": sum(s.cached for s in steps),
+        "fastPathUsed": fast_path,
+        "steps": [s.public() for s in steps],
+        "source": "sarvam",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Prism 0-LLM-token fast path
+# ---------------------------------------------------------------------------
+_HINGLISH = re.compile(
+    r"\b(hai|hain|nahi|nahin|kya|kaise|kaisa|bhai|yaar|karo|kar|mera|mujhe|aaj|abhi|thoda|bahut|kitna|batao|"
+    r"ledu|undi|unnay|unnai|cheyyi|chey|cheyali|enti|ela|naku|nenu|ga|cheppu|entha)\b",
+    re.IGNORECASE,
+)
+_KG = re.compile(r"(\d+(?:\.\d+)?)\s*(kg|kgs|kilo|kilos|किलो|కిలో|కేజీ)?", re.IGNORECASE)
+_BAR = re.compile(r"(\d+(?:\.\d+)?)\s*(?:kg|kgs)?\s*(?:bar|barbell|rod)\b", re.IGNORECASE)
+
+
+def is_indic(text: str, lang: str) -> bool:
+    """Indic / code-mixed turns use Prism's lower 0.78 confidence threshold (0.85 for English)."""
+    return lang != "en-IN" or any(ord(ch) >= 0x0900 for ch in text) or bool(_HINGLISH.search(text))
+
+
+def extract_plate_target(text: str) -> tuple[float | None, int]:
+    bar_kg = 20
+    bar = _BAR.search(text)
+    if bar and float(bar.group(1)) in (10.0, 15.0, 20.0):
+        bar_kg = int(float(bar.group(1)))
+    candidates: list[tuple[bool, float]] = []
+    for m in _KG.finditer(text):
+        if bar and m.start() == bar.start():
+            continue
+        n = float(m.group(1))
+        if 10 <= n <= 500:
+            candidates.append((bool(m.group(2)), n))
+    with_unit = [n for has_unit, n in candidates if has_unit]
+    target = with_unit[0] if with_unit else (candidates[0][1] if candidates else None)
+    return target, bar_kg
+
+
+def fast_response(choice: str, text: str, summary: StateSummary) -> dict[str, Any] | None:
+    reply = prompts.FAST_REPLIES.get(summary.lang, prompts.FAST_REPLIES["en-IN"]).get(choice, "")
+    base: dict[str, Any] = {"coachReply": reply, "bossTaunt": None, "actions": [], "spawnWidget": {"type": "NONE", "data": {}}}
+    if choice == "PLATE_MATH":
+        target, bar = extract_plate_target(text)
+        if target is None:
+            return None  # let the LLM ask for the weight
+        base["spawnWidget"] = {"type": "PLATE_MATH", "data": {"targetKg": target, "barKg": bar}}
+    elif choice == "UNDO":
+        base["actions"] = [{"type": "UNDO"}]
+    elif choice == "OPEN_SETUP":
+        base["spawnWidget"] = {"type": "BEGINNER_SETUP", "data": {}}
+    elif choice == "ROOM_MODE":
+        base["actions"] = [{"type": "TOGGLE_LOCATION_MODE", "mode": "room", "swappedExercises": []}]
+    elif choice == "GYM_MODE":
+        base["actions"] = [{"type": "TOGGLE_LOCATION_MODE", "mode": "gym", "swappedExercises": []}]
+    elif choice == "ZERO_ENERGY":
+        base["actions"] = [{"type": "ACTIVATE_ZERO_ENERGY", "miniQuestExercises": []}]
+    else:
+        return None
+    return base
+
+
+_TTS_STRIP = re.compile(r"[\U0001F000-\U0001FAFF☀-➿️‍*_#`~|<>\[\]{}]")
+
+
+def clean_for_tts(text: str) -> str:
+    """Bulbul reads emoji/markdown literally; keep words, numbers and punctuation only."""
+    t = _TTS_STRIP.sub("", text).replace("—", ", ").replace("–", ", ")
+    return " ".join(t.split())[:500]
+
+
+# ---------------------------------------------------------------------------
+# LLM turns
+# ---------------------------------------------------------------------------
+async def llm_turn(text: str, summary: StateSummary, steps: list[Step]) -> dict[str, Any]:
+    user_msg = prompts.build_user_message(summary.compact(), text)
+    raw, step, finish = await client.chat(prompts.SYSTEM_PROMPT, user_msg, max_tokens=350)
+    steps.append(step)
+    if step.tokens > TURN_TOKEN_BUDGET:
+        log.warning("turn used %d tokens (budget %d)", step.tokens, TURN_TOKEN_BUDGET)
+    obj = parse_llm_json(raw)
+    if obj is None:
+        log.warning("%s returned unparseable output (finish=%s): %r", MODEL_CHAT, finish, raw[:160])
+        raise SarvamError("BAD_JSON", "Sarvam-105B returned an unreadable reply.", 502, MODEL_CHAT)
+    return normalize_response(obj)
+
+
+_DATA_URI = re.compile(r"^data:image/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\r\n]+$")
+
+
+async def vision_turn(text: str, image: str, summary: StateSummary, steps: list[Step]) -> dict[str, Any]:
+    if len(image) > MAX_IMAGE_CHARS:
+        raise HTTPException(status_code=413, detail="Image too large — compress to <=512px JPEG first.")
+    if not _DATA_URI.match(image):
+        raise HTTPException(status_code=400, detail="imageBase64 must be an inline data:image/...;base64 URI.")
+    user_text = prompts.build_user_message(summary.compact(), text or prompts.DEFAULT_PHOTO_TEXT) + "\n" + prompts.VISION_HINT
+    content = [{"type": "text", "text": user_text}, {"type": "image_url", "image_url": {"url": image}}]
+    last: SarvamError | None = None
+    for model in (MODEL_VISION, MODEL_VISION_FALLBACK):
+        try:
+            raw, step, finish = await client.chat(
+                prompts.SYSTEM_PROMPT, content, model=model, max_tokens=450, temperature=0.3,
+                json_mode=False, reasoning_off=True, timeout=40,
+            )
+            steps.append(step)
+            obj = parse_llm_json(raw)
+            if obj is not None:
+                return normalize_response(obj)
+            log.warning("%s returned unparseable output (finish=%s)", model, finish)
+            last = SarvamError("BAD_JSON", f"{model} returned an unreadable reply.", 502, model)
+        except SarvamError as exc:
+            if exc.code in ("NO_API_KEY", "AUTH", "QUOTA"):
+                raise
+            log.warning("vision model %s failed: %s", model, exc.code)
+            last = exc
+    raise last or SarvamError("VISION_FAILED", "Vision models unavailable.", 502)
+
+
+# ---------------------------------------------------------------------------
+# Routes
+# ---------------------------------------------------------------------------
+@app.get("/api/health")
+async def api_health() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "keyConfigured": client.configured,
+        "models": {
+            "router": MODEL_PRISM,
+            "chat": MODEL_CHAT,
+            "translate": MODEL_TRANSLATE,
+            "stt": MODEL_STT,
+            "tts": MODEL_TTS,
+            "vision": [MODEL_VISION, MODEL_VISION_FALLBACK],
+        },
+        "budget": {"maxTokensPerTurn": TURN_TOKEN_BUDGET, "maxOutputTokens": 350},
+    }
+
+
+@app.post("/api/action")
+async def api_action(req: ActionRequest, request: Request) -> dict[str, Any]:
+    limiter.check(request, "action")
+    client.require()
+    t0 = time.perf_counter()
+    steps: list[Step] = []
+    summary = req.stateSummary
+    text = req.text
+    fast = False
+    notice: str | None = None
+    result: dict[str, Any] | None = None
+
+    if req.imageBase64:
+        result = await vision_turn(text, req.imageBase64, summary, steps)
+    else:
+        if not text:
+            raise HTTPException(status_code=400, detail="text is required")
+        try:
+            choice, prob, step = await client.route(text)
+            steps.append(step)
+            threshold = 0.78 if is_indic(text, summary.lang) else 0.85
+            if choice != "FULL_AI" and prob >= threshold:
+                result = fast_response(choice, text, summary)
+                fast = result is not None
+        except SarvamError as exc:
+            if exc.code in ("NO_API_KEY", "AUTH", "QUOTA"):
+                raise
+            log.warning("Prism router unavailable (%s); falling through to %s", exc.code, MODEL_CHAT)
+        if result is None:
+            result = await llm_turn(text, summary, steps)
+
+    audio_b64: str | None = None
+    audio_mime: str | None = None
+    if req.audioEnabled and result.get("coachReply"):
+        try:
+            audio_b64, audio_mime, step = await client.tts(clean_for_tts(result["coachReply"]), summary.lang)
+            steps.append(step)
+        except SarvamError as exc:
+            notice = f"Voice reply unavailable ({exc.code})."
+    return {**result, "audioBase64": audio_b64, "audioMime": audio_mime, "telemetry": telemetry(steps, t0, fast), "notice": notice}
+
+
+@app.post("/api/generate-plan")
+async def api_generate_plan(req: PlanRequest, request: Request) -> dict[str, Any]:
+    limiter.check(request, "plan", per_min=10)
+    client.require()
+    t0 = time.perf_counter()
+    free = set(req.profile.freeDays)
+    if len(free) >= 7:
+        raise HTTPException(status_code=400, detail="At least one training day is required.")
+    catalog_ids = {c.id for c in req.catalog}
+    catalog_lines = [f"{c.id}:{c.muscle}:{c.pattern}:{c.metric}" for c in req.catalog]
+    message = prompts.build_plan_message(req.profile.model_dump(), req.exercisesPerSession, catalog_lines)
+    training_days = 7 - len(free)
+    max_tokens = min(2000, 240 + training_days * req.exercisesPerSession * 32)
+    raw, step, finish = await client.chat(prompts.PLAN_SYSTEM_PROMPT, message, max_tokens=max_tokens, temperature=0.4, timeout=60)
+    obj = parse_llm_json(raw)
+    if obj is None:
+        log.warning("plan: unparseable output (finish=%s): %r", finish, raw[:160])
+        raise SarvamError("BAD_JSON", "Sarvam-105B returned an unreadable plan.", 502, MODEL_CHAT)
+    plan = normalize_plan(obj, catalog_ids, free, req.exercisesPerSession)
+    if not plan["days"]:
+        raise SarvamError("EMPTY_PLAN", "Sarvam-105B returned no usable training days.", 502, MODEL_CHAT)
+    return {"plan": plan, "telemetry": telemetry([step], t0, False)}
+
+
+SEP = " ||| "
+
+
+async def _translate_card(card: CardIn, target: str, sem: asyncio.Semaphore, steps: list[Step]) -> dict[str, Any] | None:
+    fields = [card.displayName, card.starterAdvice, card.cues.setup, card.cues.move, card.cues.avoid]
+    fields = [" ".join(f.split()) for f in fields]
+    joined = SEP.join(fields)
+    if len(joined) <= 1000:
+        try:
+            async with sem:
+                out, step = await client.translate(joined, target)
+            steps.append(step)
+            pieces = [p.strip() for p in out.split("|||")]
+            if len(pieces) == len(fields) and all(pieces[i] or not fields[i] for i in range(len(fields))):
+                return _copy(pieces)
+            log.info("mayura changed the separator for %s; translating fields one by one", card.key)
+        except SarvamError as exc:
+            if exc.code in ("NO_API_KEY", "AUTH", "QUOTA"):
+                raise
+            log.warning("mayura batch failed for %s: %s", card.key, exc.code)
+
+    async def one(text: str) -> str | None:
+        if not text:
+            return ""
+        try:
+            async with sem:
+                out, step = await client.translate(text[:1000], target)
+            steps.append(step)
+            return out.strip()
+        except SarvamError:
+            return None
+
+    results = await asyncio.gather(*(one(f) for f in fields))
+    if all(r is None for r in results if r != ""):
+        return None
+    return _copy([r if r is not None else f for r, f in zip(results, fields)])
+
+
+def _copy(p: list[str]) -> dict[str, Any]:
+    return {"displayName": p[0], "starterAdvice": p[1], "cues": {"setup": p[2], "move": p[3], "avoid": p[4]}}
+
+
+@app.post("/api/translate-card")
+async def api_translate_card(req: TranslateRequest, request: Request) -> dict[str, Any]:
+    limiter.check(request, "translate", per_min=40)
+    client.require()
+    t0 = time.perf_counter()
+    steps: list[Step] = []
+    sem = asyncio.Semaphore(4)
+    results = await asyncio.gather(*(_translate_card(c, req.targetLang, sem, steps) for c in req.cards))
+    translations = [{"key": c.key, "copy": r} for c, r in zip(req.cards, results) if r]
+    failed = [c.key for c, r in zip(req.cards, results) if not r]
+    tl = telemetry(steps, t0, False)
+    tl["steps"] = [{"model": MODEL_TRANSLATE, "ms": tl["latencyMs"], "tokens": 0, "calls": len(steps)}] if steps else []
+    tl["modelsUsed"] = [MODEL_TRANSLATE] if steps else []
+    return {"translations": translations, "failed": failed, "telemetry": tl}
+
+
+@app.post("/api/transcribe")
+async def api_transcribe(request: Request, file: UploadFile = File(...), lang: str = Form("en-IN")) -> dict[str, Any]:
+    limiter.check(request, "transcribe", per_min=20)
+    client.require()
+    t0 = time.perf_counter()
+    data = await file.read(MAX_AUDIO_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="Empty audio upload.")
+    if len(data) > MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=413, detail="Audio too long — keep clips under 30 seconds.")
+    content_type = (file.content_type or "audio/webm").split(";")[0].strip() or "audio/webm"
+    # en-IN UI: auto-detect, because Indian English speakers often code-mix.
+    language_code = lang if lang in ("hi-IN", "te-IN") else "unknown"
+    transcript, detected, step = await client.transcribe(data, file.filename or "speech.webm", content_type, language_code)
+    return {"transcript": transcript, "languageCode": detected, "telemetry": telemetry([step], t0, False)}
+
+
+# Optional single-service deploy: serve the built SPA from the same origin.
+_dist = Path(os.getenv("FRONTEND_DIST", str(BASE_DIR.parent / "frontend" / "dist")))
+if _dist.is_dir() and (_dist / "index.html").is_file():
+    app.mount("/", StaticFiles(directory=_dist, html=True), name="spa")

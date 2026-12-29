@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api, ApiError, buildStateSummary } from "./api";
+import { playBase64Audio } from "./audio";
 import ActiveQuestCard from "./components/ActiveQuestCard";
 import AddCustomModal from "./components/AddCustomModal";
 import BossArena from "./components/BossArena";
@@ -11,7 +13,7 @@ import { t } from "./i18n";
 import { parseLocalCommand } from "./state/localParser";
 import { generateOfflinePlan } from "./state/planner";
 import { gameStore, useGameState } from "./state/store";
-import type { UserProfile } from "./state/types";
+import type { TelemetryStep, UserProfile } from "./state/types";
 
 export default function App() {
   const state = useGameState();
@@ -19,8 +21,10 @@ export default function App() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [busy] = useState<BusyState>("idle");
-  const status: AiStatus = "offline";
+  const [busy, setBusy] = useState<BusyState>("idle");
+  const [status, setStatus] = useState<AiStatus>("checking");
+  const statusRef = useRef<AiStatus>("checking");
+  statusRef.current = status;
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -39,16 +43,92 @@ export default function App() {
     };
   }, []);
 
-  const send = useCallback((text: string) => {
+  // Backend + key status (the UI stays fully playable either way).
+  const checkHealth = useCallback(async () => {
+    try {
+      const h = await api.health();
+      setStatus(h.keyConfigured ? "online" : "nokey");
+    } catch {
+      setStatus("offline");
+    }
+  }, []);
+  useEffect(() => {
+    void checkHealth();
+    const id = window.setInterval(() => {
+      if (statusRef.current !== "online") void checkHealth();
+    }, 30_000);
+    return () => window.clearInterval(id);
+  }, [checkHealth]);
+
+  const runLocal = useCallback((text: string) => {
     const out = gameStore.applyResponse(parseLocalCommand(text, gameStore.getState()));
     if (out.openSetup) setSetupOpen(true);
   }, []);
 
+  /** One user turn: Sarvam when online, deterministic local engine otherwise. */
+  const send = useCallback(
+    async (text: string, opts: { imageBase64?: string; extraSteps?: TelemetryStep[] } = {}) => {
+      const s = gameStore.getState();
+      if (statusRef.current !== "online") {
+        if (opts.imageBase64) {
+          setNotice({ kind: "warn", text: t(s.profile.language, "status.needOnline") });
+          return;
+        }
+        runLocal(text);
+        setNotice({ kind: "info", text: t(s.profile.language, statusRef.current === "nokey" ? "status.nokey" : "status.offline") });
+        return;
+      }
+      setBusy(opts.imageBase64 ? "scanning" : "thinking");
+      try {
+        const resp = await api.action({
+          text,
+          imageBase64: opts.imageBase64 ?? null,
+          stateSummary: buildStateSummary(s),
+          audioEnabled: s.profile.audioEnabled,
+        });
+        if (opts.extraSteps?.length) {
+          resp.telemetry.steps = [...opts.extraSteps, ...(resp.telemetry.steps ?? [])];
+          resp.telemetry.modelsUsed = [...opts.extraSteps.map((x) => x.model), ...resp.telemetry.modelsUsed];
+          resp.telemetry.latencyMs += opts.extraSteps.reduce((a, x) => a + x.ms, 0);
+        }
+        const out = gameStore.applyResponse(resp);
+        if (out.openSetup) setSetupOpen(true);
+        setNotice(resp.notice ? { kind: "warn", text: resp.notice } : null);
+        if (resp.audioBase64) {
+          const ok = await playBase64Audio(resp.audioBase64, resp.audioMime ?? "audio/mpeg");
+          if (!ok) setNotice({ kind: "warn", text: t(gameStore.getState().profile.language, "status.audioFailed") });
+        }
+      } catch (e) {
+        const err = e instanceof ApiError ? e : new ApiError(0, "UNKNOWN", String(e));
+        const l = gameStore.getState().profile.language;
+        if (err.code === "NO_API_KEY") setStatus("nokey");
+        else if (err.code === "NETWORK") setStatus("offline");
+        if (opts.imageBase64) {
+          setNotice({ kind: "error", text: t(l, "status.aiError", { reason: err.code }) });
+        } else {
+          runLocal(text);
+          setNotice({ kind: "warn", text: t(l, "status.aiError", { reason: err.code }) });
+        }
+      } finally {
+        setBusy("idle");
+      }
+    },
+    [runLocal],
+  );
+
   const onChip = (chip: Chip) => {
+    const s = gameStore.getState();
+    const active = s.session.todayExercises[s.session.activeExerciseIndex];
+    const online = statusRef.current === "online";
     if (chip === "logSet") gameStore.logActiveSet();
-    else if (chip === "machineTaken") gameStore.machineTaken();
     else if (chip === "zeroEnergy") gameStore.zeroEnergy();
-    else send("form tip");
+    else if (chip === "machineTaken") {
+      if (online && active) void send(t("en-IN", "cmd.machineTakenPrompt", { name: active.englishName }));
+      else gameStore.machineTaken();
+    } else if (active) {
+      if (online) void send(t("en-IN", "cmd.askCoachPrompt", { name: active.englishName }));
+      else runLocal("form tip");
+    }
   };
 
   const submitSetup = (profile: UserProfile) => {
@@ -58,7 +138,7 @@ export default function App() {
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-[1400px] flex-col gap-1 p-2 pb-72 sm:p-3 sm:pb-72 lg:pb-3">
-      <TopBar state={state} status={status} onOpenPlan={() => setSetupOpen(true)} onRetryStatus={() => undefined} />
+      <TopBar state={state} status={status} onOpenPlan={() => setSetupOpen(true)} onRetryStatus={() => void checkHealth()} />
       <main className="grid flex-1 gap-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-1">
           <BossArena state={state} />
@@ -75,7 +155,7 @@ export default function App() {
               recordingSeconds={null}
               notice={notice}
               canUndo={gameStore.canUndo()}
-              onSend={send}
+              onSend={(text) => void send(text)}
               onChip={onChip}
               onPhoto={() => setNotice({ kind: "warn", text: t(lang, "status.needOnline") })}
               onMicToggle={() => setNotice({ kind: "warn", text: t(lang, "status.needOnline") })}
